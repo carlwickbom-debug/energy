@@ -1,2 +1,2 @@
-import { DashboardPlaceholder } from "@/components/dashboard-placeholder";
-export default function Page() { return <DashboardPlaceholder title="Grid & Interconnectors" description="Cross-border flows, capacity, congestion and transmission limitations." />; }
+import { AnalyticalDashboard } from "@/components/analytical-dashboard";
+export default function Page() { return <AnalyticalDashboard title="Grid & Interconnectors" eyebrow="TRANSMISSION" />; }

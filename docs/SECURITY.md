@@ -167,3 +167,50 @@ Scope: `src/lib/providers/elprisetjustnu.ts`, `src/app/api/markets/prices/route.
 ### Release acceptance
 
 ELPRIS-2026-001 through ELPRIS-2026-005 block live release unless accepted. ELPRIS-2026-006 also blocks any externalized or extensible provider URL. Preserve the positive controls and add timeout, byte-limit, redirect, strict-schema, cache-label, and browser-envelope tests.
+
+## Storage and dashboard review — 2026-12-02
+
+Scope: `src/lib/storage/`, `migrations/001_timeseries.sql`, `/api/data-health`, provider route persistence, and the new market/weather/dashboard components.
+
+### STORAGE-2026-001 — High: Initial Timescale migration is not deployable with the declared composite primary key
+
+**Evidence:** `migrations/001_timeseries.sql:15` defines `PRIMARY KEY (..., COALESCE(bidding_zone, ''))`. PostgreSQL primary-key syntax does not accept an expression (`COALESCE`) as a key column.
+
+**Impact:** Database provisioning fails before the table or hypertable is usable. There is no reliable normalized-persistence backend.
+
+**Remediation:** Replace the expression key with a nullable-safe persisted key or generated column. Prefer a dedicated surrogate key plus a concrete-column unique index while satisfying Timescale uniqueness requirements. Add execution tests against PostgreSQL/TimescaleDB.
+
+### STORAGE-2026-002 — High: Production persistence is unimplemented and provider points remain process-local
+
+**Evidence:** `src/lib/storage/repository.ts` always exports `MemoryDataPointRepository`. `PostgresTimescaleRepository` throws for all operations, and `getPostgresConfig()` is not used to select or instantiate it.
+
+**Impact:** Points disappear on restart or scale-out and data-health cannot reflect real TimescaleDB state. Live/source labels may describe transient memory data that was never durable.
+
+**Remediation:** Implement a PostgreSQL repository, select it by server-side `DATABASE_URL`, use parameterized inserts/reads and ingestion upserts, and add cross-instance integration tests. Keep memory storage test/development-only and fail production initialization if persistence is unavailable.
+
+### STORAGE-2026-003 — Medium: Persistence failure is coupled to provider availability
+
+**Evidence:** Market and weather routes await `insertMany(data)` inside the provider-success try block and return 503 with no data if storage throws. The routes do not expose separate persistence status.
+
+**Impact:** Storage degradation appears to be provider failure, while successful provider responses give no evidence of durable storage.
+
+**Remediation:** Separate fetch and persistence outcomes with an explicit provider/storage status contract. Test provider success/storage success, provider success/storage failure, provider failure, and data-health state.
+
+### DASH-2026-001 — Medium: Market and weather dashboards promote responses to live without schema validation
+
+**Evidence:** The market and weather components set successful HTTP responses to `live` and do not validate `body.status`, `body.dataStatus`, source, unit, timestamp, quality, or finite values before rendering.
+
+**Impact:** A mismatched or malformed response may be presented with live labeling.
+
+**Remediation:** Add strict browser and route-envelope validation. Reject mismatched status/source/unit, malformed timestamps, and non-finite values; render unavailable and clear points. Add wrong-status/source/unit/malformed-value tests.
+
+### Confirmed storage/dashboard positive controls
+
+- `DATABASE_URL` is server-side only and has no `NEXT_PUBLIC_*` exposure or browser import.
+- No dynamic SQL implementation exists, so no SQL-injection finding is confirmed for current repository methods.
+- Route parameters are allowlisted and dashboard values use React text/style rendering without `dangerouslySetInnerHTML`.
+- Migration DDL contains no provider or user-data interpolation.
+
+### Confirmed positive controls
+
+- **No credentials:** The provider and route contain no API key, bearer token, environment secret, or credential read. The only request header is `Accept: application/json`.

@@ -37,3 +37,29 @@ The application is complete as an explicit mock/demo preview, with real routes, 
 - Route: `/api/markets/prices?zone=SE3`
 - Markets dashboard: Live/derived status, zone selector, loading and unavailable states implemented
 - Remaining provider work: Interval/order validation, ENTSO-E credentials, Nord Pool/OAuth and Swedish TSO verification
+
+## Implementation continuation status
+
+- Energy Overview: Complete mock/demo preview with realistic map and transmission corridors
+- Generation & Production: Complete mock analytical route
+- Consumption & Demand: Complete mock analytical route
+- Markets & Prices: Live Elprisetjustnu SE1–SE4 derived spot prices
+- Grid & Interconnectors: Complete mock analytical route
+- Hydro & Storage: Complete mock analytical route
+- Weather: Live Open-Meteo forecast route
+- Infrastructure & Assets: Complete mock analytical route
+- Incidents: Complete mock analytical route
+- System Risk: Complete mock analytical route
+- Route smoke: All ten dashboard routes return HTTP 200
+- Provider routes: Elprisetjustnu and Open-Meteo return live data
+
+Remaining work: storage, verified ENTSO-E/SVK credentials, production provider QA, Docker daemon validation and actual cloud deployment.
+
+## Faroe removal and production foundation
+
+- Denmark map geometry is filtered to mainland/European polygons; Faroe and Greenland-style offshore polygons are excluded.
+- The global left navigation remains mounted across overview and dashboard routes.
+- In-memory repository persistence is complete for normalized live provider points.
+- TimescaleDB migration is documented and present; production adapter credentials remain external blockers.
+- Data-health route reports stored provider status and latest retrieval time.
+

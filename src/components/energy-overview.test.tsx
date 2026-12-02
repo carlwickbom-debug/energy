@@ -18,10 +18,19 @@ describe("EnergyOverview", () => {
     expect(screen.getAllByText("Sweden view").length).toBeGreaterThan(0);
   });
 
+  it("excludes Faroe Islands from mainland-only Denmark geometry", async () => {
+    const { isMainlandDenmarkPolygon } = await import("../lib/geography");
+    expect(isMainlandDenmarkPolygon([[8.5, 56.5], [12.5, 55.5]])).toBe(true);
+    expect(isMainlandDenmarkPolygon([[-6.7, 62.0], [-7.2, 62.2]])).toBe(false);
+  });
+
   it("renders recognizable country shapes and transmission links", () => {
     render(<EnergyOverview />);
     expect(screen.getByRole("img", { name: /nordic and baltic transmission map/i })).toBeTruthy();
-    expect(screen.getByText("SE–NO 1,420 MW")).toBeTruthy();
-    expect(screen.getByText("SE–FI 1,180 MW")).toBeTruthy();
+    expect(screen.getByText("NO1–SE1")).toBeTruthy();
+    expect(screen.getByText("SE2–FI")).toBeTruthy();
+    expect(screen.getByText("NO5")).toBeTruthy();
+    expect(screen.getByText("SE4")).toBeTruthy();
+    expect(screen.getByText("DK2")).toBeTruthy();
   });
 });

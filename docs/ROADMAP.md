@@ -6,11 +6,11 @@
 | M1 | Architecture, shell, design system, widget framework, mock provider, test framework, CI | Completed |
 | M2 | API registry, provider abstractions, normalization, cache, storage, health | Completed for mock-only preview |
 | M3 | Energy Overview dashboard | Completed for mock/demo preview |
-| M4 | Generation and consumption dashboards | Backlog |
-| M5 | Markets and prices | Backlog |
-| M6 | Grid and interconnectors | Backlog |
-| M7 | Hydro, storage and weather | Backlog |
-| M8 | Infrastructure and assets | Backlog |
-| M9 | Incident intelligence | Backlog |
-| M10 | System analysis and risk | Backlog |
+| M4 | Generation and consumption dashboards | Completed as explicit mock analytical screens |
+| M5 | Markets and prices | Completed with live Elprisetjustnu SE1–SE4 derived spot prices |
+| M6 | Grid and interconnectors | Completed as explicit mock analytical screen |
+| M7 | Hydro, storage and weather | Weather live via Open-Meteo; hydro/storage is mock-labelled |
+| M8 | Infrastructure and assets | Completed as explicit mock analytical screen |
+| M9 | Incident intelligence | Completed as explicit mock analytical screen |
+| M10 | System risk analysis | Completed as explicit mock analytical screen |
 | M11 | Full QA, security, performance, deployment and release validation | Backlog |

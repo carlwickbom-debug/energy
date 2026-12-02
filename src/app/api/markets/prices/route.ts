@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ElprisetjustnuProvider } from "@/lib/providers/elprisetjustnu";
+import { dataPointRepository, dataPointRepositoryBackend } from "@/lib/storage/repository";
 
 const SWEDISH_ZONES = new Set(["SE1", "SE2", "SE3", "SE4"]);
 
@@ -15,8 +16,11 @@ export async function GET(request: Request) {
   try {
     const provider = new ElprisetjustnuProvider();
     const data = await provider.getPrices(zone, new Date(), controller.signal);
+    let persisted = true;
+    try { await dataPointRepository.insertMany(data); } catch { persisted = false; }
     return NextResponse.json(
-      { status: "ok", dataStatus: "live", source: "Elprisetjustnu.se", sourceUrl: "https://www.elprisetjustnu.se/elpris-api", data },
+      
+      { status: "ok", dataStatus: "live", source: "Elprisetjustnu.se", sourceUrl: "https://www.elprisetjustnu.se/elpris-api", storage: persisted ? dataPointRepositoryBackend : "not-persisted", data },
       { headers: { "Cache-Control": "public, max-age=900, must-revalidate", "X-Data-Status": "live" } },
     );
   } catch {

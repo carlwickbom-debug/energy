@@ -1,2 +1,5 @@
-import { DashboardPlaceholder } from "@/components/dashboard-placeholder";
-export default function Page() { return <DashboardPlaceholder title="Generation & Production" description="Production mix, capacity, forecasts and actual-versus-forecast analysis." />; }
+import { GenerationProduction } from "@/components/generation-production";
+
+export default function Page() {
+  return <GenerationProduction />;
+}

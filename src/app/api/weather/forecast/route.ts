@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { OpenMeteoProvider } from "@/lib/providers/open-meteo";
+import { dataPointRepository, dataPointRepositoryBackend } from "@/lib/storage/repository";
 
 const locations = {
   Stockholm: { latitude: 59.3293, longitude: 18.0686, country: "Sweden" },
@@ -19,8 +20,10 @@ export async function GET(request: Request) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 8_000);
   try {
-    const data = await new OpenMeteoProvider().getForecast(location, selected.latitude, selected.longitude, controller.signal);
-    return NextResponse.json({ status: "ok", dataStatus: "live", source: "Open-Meteo", attribution: "CC BY 4.0 — source attribution required", data }, { headers: { "Cache-Control": "public, max-age=3600, must-revalidate", "X-Data-Status": "live" } });
+    const data = await new OpenMeteoProvider().getForecast(location, selected.latitude, selected.longitude, controller.signal, selected.country);
+    let persisted = true;
+    try { await dataPointRepository.insertMany(data); } catch { persisted = false; }
+    return NextResponse.json({ status: "ok", dataStatus: "live", source: "Open-Meteo", attribution: "CC BY 4.0 — source attribution required", storage: persisted ? dataPointRepositoryBackend : "not-persisted", data }, { headers: { "Cache-Control": "public, max-age=3600, must-revalidate", "X-Data-Status": "live" } });
   } catch {
     return NextResponse.json({ status: "unavailable", dataStatus: "unavailable", data: [] }, { status: 503, headers: { "Cache-Control": "no-store", "X-Data-Status": "unavailable" } });
   } finally { clearTimeout(timeout); }

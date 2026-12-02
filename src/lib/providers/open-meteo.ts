@@ -5,7 +5,7 @@ export type FetchImplementation = (input: string | URL | Request, init?: Request
 export class OpenMeteoProvider {
   constructor(private readonly fetchImpl: FetchImplementation = fetch) {}
 
-  async getForecast(location: string, latitude: number, longitude: number, signal?: AbortSignal): Promise<NormalizedPoint[]> {
+  async getForecast(location: string, latitude: number, longitude: number, signal?: AbortSignal, country = "Sweden"): Promise<NormalizedPoint[]> {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
       throw new Error("Invalid coordinates");
     }
@@ -54,7 +54,7 @@ export class OpenMeteoProvider {
         }
         points.push({
           timestamp,
-          country: "Sweden",
+          country,
           category: "weather",
           subcategory: field.subcategory,
           value,

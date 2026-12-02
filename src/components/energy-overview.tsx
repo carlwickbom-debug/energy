@@ -1,24 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useMemo, useState } from "react";
+import { geoMercator, geoPath } from "d3-geo";
+import { feature } from "topojson-client";
+import worldTopology from "world-atlas/countries-50m.json";
+import { isMainlandDenmarkPolygon } from "@/lib/geography";
 import {
-  Activity,
   Bell,
   ChevronDown,
-  CircleGauge,
-  CloudSun,
-  Factory,
-  Grid3X3,
-  LayoutDashboard,
-  Map,
   Menu,
   Search,
-  Settings,
-  Zap,
 } from "lucide-react";
 
-const countries = ["Nordic & Baltic", "Sweden", "Norway", "Denmark", "Finland", "Iceland", "Estonia", "Latvia", "Lithuania"];
+const countries = ["Nordic & Baltic", "Sweden", "Norway", "Denmark", "Finland", "Estonia", "Latvia", "Lithuania"];
 
 const mix = [
   { label: "Hydro", value: 42, color: "#35a7d7" },
@@ -41,6 +35,53 @@ export function EnergyOverview() {
   const [searchQuery, setSearchQuery] = useState("");
   const [unit, setUnit] = useState<"MW" | "GW">("MW");
 
+  const geographicMap = useMemo(() => {
+    const names = ["Norway", "Sweden", "Finland", "Denmark", "Estonia", "Latvia", "Lithuania", "United Kingdom", "Germany"];
+    const collection = feature(
+      worldTopology as never,
+      (worldTopology as unknown as { objects: { countries: never } }).objects.countries,
+    ) as unknown as { features: Array<{ properties: { name: string }; type: "Feature"; geometry: never }> };
+    const selected = collection.features
+      .filter((country) => names.includes(country.properties.name))
+      .map((country) => {
+        if (country.properties.name !== "Denmark") return country;
+        const geometry = country.geometry as unknown as { type: "MultiPolygon"; coordinates: unknown[] };
+        if (geometry.type !== "MultiPolygon") return country;
+        const mainland = geometry.coordinates.filter((polygon) => isMainlandDenmarkPolygon(polygon as never));
+        return { ...country, geometry: { type: "MultiPolygon", coordinates: mainland } };
+      });
+    const projection = geoMercator().fitExtent([[75, 18], [690, 430]], { type: "FeatureCollection", features: selected } as never);
+    const path = geoPath(projection);
+
+    const zoneCoordinates: Array<[string, number, number]> = [
+      ["NO5", 8.0, 62.8], ["NO4", 9.2, 66.8], ["NO3", 7.8, 64.2], ["NO2", 7.2, 60.2], ["NO1", 9.4, 58.8],
+      ["SE1", 20.0, 67.0], ["SE2", 16.8, 63.2], ["SE3", 16.2, 59.6], ["SE4", 14.2, 56.4],
+      ["FI", 27.0, 64.8], ["DK1", 9.5, 56.4], ["DK2", 12.2, 55.5], ["EE", 25.7, 58.8], ["LV", 24.8, 57.1], ["LT", 24.1, 55.1],
+    ];
+    const zones = zoneCoordinates.map(([name, lon, lat]) => ({ name, point: projection([lon, lat]) as [number, number] }));
+
+    const flowCoordinates: Array<[string, [number, number], [number, number]]> = [
+      ["NO1–SE1", [10.8, 59.7], [18.8, 67.1]],
+      ["SE2–FI", [16.2, 63.0], [26.0, 64.4]],
+      ["SE3–DK1", [16.0, 59.5], [9.2, 56.2]],
+      ["DK1–SE4", [9.2, 56.2], [14.1, 56.2]],
+      ["LV–LT", [24.1, 56.9], [23.9, 55.2]],
+      ["LT–PL", [23.9, 55.2], [19.2, 52.0]],
+      
+    ];
+    const flows = flowCoordinates.map(([label, start, end]) => ({
+      label,
+      start: projection(start) as [number, number],
+      end: projection(end) as [number, number],
+    }));
+
+    return {
+      countries: selected.map((country) => ({ name: country.properties.name, path: path(country as never) ?? "" })),
+      zones,
+      flows,
+    };
+  }, []);
+
   const values = useMemo(() => {
     const scale = selected === "Nordic & Baltic" ? 1 : selected === "Sweden" ? 0.21 : selected === "Norway" ? 0.19 : selected === "Denmark" ? 0.16 : selected === "Finland" ? 0.18 : 0.13;
     const generation = Math.round(48240 * scale);
@@ -58,20 +99,9 @@ export function EnergyOverview() {
   }, [selected]);
 
   return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <div className="brand-mark"><Zap size={19} fill="currentColor" /></div>
-        <nav className="side-nav" aria-label="Dashboards">
-          <Link className="nav-icon active" href="/" aria-label="Energy overview" aria-current="page"><LayoutDashboard size={19} /></Link>
-          <Link className="nav-icon" href="/dashboards/generation" aria-label="Generation"><Factory size={19} /></Link>
-          <Link className="nav-icon" href="/dashboards/markets" aria-label="Market"><CircleGauge size={19} /></Link>
-          <Link className="nav-icon" href="/dashboards/grid" aria-label="Grid"><Grid3X3 size={19} /></Link>
-          <Link className="nav-icon" href="/dashboards/assets" aria-label="Map"><Map size={19} /></Link>
-          <Link className="nav-icon" href="/dashboards/weather" aria-label="Weather"><CloudSun size={19} /></Link>
-          <Link className="nav-icon" href="/dashboards/incidents" aria-label="Activity"><Activity size={19} /></Link>
-        </nav>
-        <button className="nav-icon settings" aria-label="Settings"><Settings size={19} /></button>
-      </aside>
+    <div className="overview-content">
+      {/* sidebar is provided by the persistent app layout */}
+
 
       <main className="main-canvas">
         <header className="topbar">
@@ -152,36 +182,31 @@ export function EnergyOverview() {
 
           <article className="panel map-panel">
             <header className="panel-header"><div><p>REGIONAL VIEW</p><h2>Nordic & Baltic system</h2></div><span className="live-badge"><i /> MOCK DATA</span></header>
-            <div className="region-map" role="img" aria-label="Nordic and Baltic transmission map">
-              <svg viewBox="0 0 760 390" aria-hidden="true">
+            <div className="region-map reference-map" role="img" aria-label="Nordic and Baltic transmission map">
+              <svg viewBox="0 0 760 470" aria-hidden="true">
                 <defs>
-                  <marker id="flowArrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 Z" fill="#73b8ed" /></marker>
+                  <marker id="flowArrowReference" markerWidth="7" markerHeight="7" refX="5.5" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#205f83" /></marker>
+                  <pattern id="seaGrid" width="28" height="28" patternUnits="userSpaceOnUse"><path d="M28 0H0V28" fill="none" stroke="#d8e7e9" strokeWidth=".5" /></pattern>
                 </defs>
-                <g className="map-countries">
-                  <path d="M74 238 L93 218 L130 213 L160 226 L154 246 L124 258 L89 253 Z" />
-                  <path d="M238 28 L265 20 L286 42 L303 72 L297 105 L314 140 L305 173 L323 205 L307 232 L281 220 L264 184 L248 151 L230 119 L212 84 Z" />
-                  <path d="M306 72 L344 58 L365 91 L373 130 L391 164 L380 205 L352 230 L323 205 L314 140 L297 105 Z" />
-                  <path d="M316 236 L337 228 L356 237 L348 250 L330 253 Z M299 250 L318 244 L326 258 L315 270 L297 267 Z M329 266 L349 258 L360 268 L347 280 Z" />
-                  <path d="M365 91 L405 60 L449 72 L479 101 L492 137 L476 174 L447 203 L414 209 L391 164 L373 130 Z" />
-                  <path d="M447 203 L485 193 L515 205 L508 220 L468 222 Z" />
-                  <path d="M468 222 L508 220 L537 235 L526 251 L480 250 Z" />
-                  <path d="M480 250 L526 251 L543 270 L527 290 L485 282 Z" />
+                <rect width="760" height="470" fill="url(#seaGrid)" />
+                <g className="reference-countries">
+                  {geographicMap.countries.map((country) => <path key={country.name} className={country.name.toLowerCase().replaceAll(" ", "-")} d={country.path} />)}
                 </g>
-                <g className="map-borders"><path d="M306 72 L344 58 L365 91 L373 130" /><path d="M365 91 L405 60 L449 72 L479 101" /><path d="M447 203 L485 193 L515 205" /><path d="M468 222 L508 220 L537 235" /></g>
-                <g className="transmission-links">
-                  <path className="flow strong" d="M338 148 C372 138 405 138 445 150" markerEnd="url(#flowArrow)" />
-                  <path className="flow" d="M348 221 C390 236 430 232 479 224" markerEnd="url(#flowArrow)" />
-                  <path className="flow" d="M336 246 C350 270 380 286 420 287" markerEnd="url(#flowArrow)" />
-                  <path className="flow" d="M300 200 C322 210 334 220 348 221" markerEnd="url(#flowArrow)" />
-                  <path className="flow reduced" d="M526 238 C568 218 606 220 646 237" markerEnd="url(#flowArrow)" />
-                  <path className="flow" d="M526 257 C566 268 604 280 630 300" markerEnd="url(#flowArrow)" />
-                  <path className="flow dotted" d="M149 238 C220 254 268 250 316 250" />
+
+                <g className="reference-borders"><path d="M330 40L370 30L402 52L420 83" /><path d="M420 83L456 55L493 62L523 88" /><path d="M494 238L532 224L566 236" /><path d="M528 268L574 270L604 286" /></g>
+                <g className="reference-flows">
+                  {geographicMap.flows.map((flow) => {
+                    const midX = (flow.start[0] + flow.end[0]) / 2;
+                    const midY = (flow.start[1] + flow.end[1]) / 2;
+                    const bend = Math.min(42, Math.abs(flow.end[0] - flow.start[0]) * 0.16);
+                    return <g key={flow.label}><path d={`M${flow.start[0]},${flow.start[1]} Q${midX},${midY - bend} ${flow.end[0]},${flow.end[1]}`} markerEnd="url(#flowArrowReference)" /><text x={midX} y={midY - bend - 5}>{flow.label}</text></g>;
+                  })}
                 </g>
-                <g className="map-nodes"><circle cx="338" cy="148" r="7" /><circle cx="445" cy="150" r="7" /><circle cx="348" cy="221" r="7" /><circle cx="479" cy="224" r="7" /><circle cx="336" cy="246" r="7" /><circle cx="420" cy="287" r="7" /><circle cx="300" cy="200" r="7" /><circle cx="526" cy="238" r="7" /></g>
-                <g className="map-labels"><text x="233" y="120">NO</text><text x="337" y="145">SE</text><text x="426" y="145">FI</text><text x="313" y="246">DK</text><text x="480" y="214">EE</text><text x="500" y="247">LV</text><text x="504" y="278">LT</text><text x="102" y="238">IS</text></g>
-                <g className="link-labels"><text x="372" y="126">SE–FI 1,180 MW</text><text x="376" y="227">SE–DK 820 MW</text><text x="273" y="188">SE–NO 1,420 MW</text><text x="548" y="212">LT–LV 640 MW</text><text x="214" y="274">IS–NO</text></g>
+                <g className="reference-zones"><text x="282" y="82">NO5</text><text x="282" y="110">NO4</text><text x="300" y="154">NO3</text><text x="290" y="206">NO2</text><text x="286" y="242">NO1</text><text x="374" y="94">SE1</text><text x="392" y="158">SE2</text><text x="407" y="220">SE3</text><text x="390" y="250">SE4</text><text x="482" y="118">FI</text><text x="342" y="295">DK1</text><text x="348" y="342">DK2</text><text x="530" y="252">EE</text><text x="558" y="289">LV</text><text x="550" y="330">LT</text></g>
+                <g className="reference-flow-values"><text x="382" y="144">1 420 MW</text><text x="350" y="198">980 MW</text><text x="388" y="274">740 MW</text><text x="420" y="342">610 MW</text><text x="548" y="246">640 MW</text><text x="590" y="316">1 180 MW</text><text x="608" y="360">880 MW</text></g>
               </svg>
-              <div className="map-legend"><span><i className="link-normal" />Interconnector</span><span><i className="link-limited" />Capacity limited</span><span><i className="link-outage" />Outage / unavailable</span></div>
+              <div className="reference-map-caption"><span>System price</span><strong>36.28 €</strong></div>
+              <div className="map-legend"><span><i className="link-normal" />Available flow</span><span><i className="link-limited" />Capacity limited</span></div>
             </div>
           </article>
 
