@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { geoMercator, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import worldTopology from "world-atlas/countries-50m.json";
+import { useOptionalAuth } from "@/components/auth-provider";
 import { isMainlandDenmarkPolygon } from "@/lib/geography";
 import {
   Bell,
@@ -28,12 +29,23 @@ function formatMw(value: number, unit: "MW" | "GW" = "MW") {
 }
 
 export function EnergyOverview() {
-  const [selected, setSelected] = useState("Nordic & Baltic");
+  const auth = useOptionalAuth();
+  const [localSelected, setLocalSelected] = useState<string | null>(null);
   const [timeRange, setTimeRange] = useState("24H");
   const [menuOpen, setMenuOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [unit, setUnit] = useState<"MW" | "GW">("MW");
+
+  const savedCountry = auth?.preferences?.preferredCountry;
+  const selected = localSelected ?? (savedCountry && countries.includes(savedCountry) ? savedCountry : "Nordic & Baltic");
+
+  const selectCountry = (country: string) => {
+    setLocalSelected(country);
+    if (auth?.user && auth.preferences) {
+      void auth.savePreferences({ ...auth.preferences, preferredCountry: country });
+    }
+  };
 
   const geographicMap = useMemo(() => {
     const names = ["Norway", "Sweden", "Finland", "Denmark", "Estonia", "Latvia", "Lithuania", "United Kingdom", "Germany"];
@@ -127,7 +139,7 @@ export function EnergyOverview() {
               <button
                 key={country}
                 className={selected === country ? "filter-chip active" : "filter-chip"}
-                onClick={() => setSelected(country)}
+                onClick={() => selectCountry(country)}
                 aria-label={country}
                 aria-pressed={selected === country}
               >
@@ -136,7 +148,7 @@ export function EnergyOverview() {
             ))}
             <div className="country-menu-wrap">
               <button className="filter-chip" aria-label="More countries" aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>+ 4 <ChevronDown size={13} /></button>
-              {menuOpen && <div className="country-menu">{countries.slice(5).map((country) => <button key={country} onClick={() => { setSelected(country); setMenuOpen(false); }}>{country}</button>)}</div>}
+              {menuOpen && <div className="country-menu">{countries.slice(5).map((country) => <button key={country} onClick={() => { selectCountry(country); setMenuOpen(false); }}>{country}</button>)}</div>}
             </div>
           </div>
           <div className="time-tabs">
@@ -146,7 +158,7 @@ export function EnergyOverview() {
           </div>
         </section>
 
-        {selected !== "Nordic & Baltic" && <div className="selection-banner"><strong>{selected} view</strong><span>Filtered across applicable widgets</span><button onClick={() => setSelected("Nordic & Baltic")}>Reset</button></div>}
+        {selected !== "Nordic & Baltic" && <div className="selection-banner"><strong>{selected} view</strong><span>Filtered across applicable widgets</span><button onClick={() => selectCountry("Nordic & Baltic")}>Reset</button></div>}
 
         <section className="kpi-grid">
           <article className="kpi-card"><span className="kpi-label">Total generation</span><strong>{formatMw(values.generation, unit)}</strong><small className="positive">↑ 3.8% <b>vs previous 24h · mock</b></small></article>

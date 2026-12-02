@@ -1,11 +1,11 @@
+import { hasCloudSqlConfig } from "@/db";
+import { DrizzleDataPointRepository } from "./drizzle-repository";
 import { MemoryDataPointRepository } from "./memory-repository";
-import { PostgresTimescaleRepository } from "./postgres-repository";
-import { getPostgresConfig } from "./postgres-config";
 
-const postgresConfig = getPostgresConfig();
+const cloudSqlEnabled = hasCloudSqlConfig();
 
-export const dataPointRepositoryBackend = postgresConfig ? "postgres" : "memory";
+export const dataPointRepositoryBackend = cloudSqlEnabled ? "postgres" : "memory";
 
-export const dataPointRepository = postgresConfig
-  ? new PostgresTimescaleRepository(postgresConfig.connectionString)
+export const dataPointRepository = cloudSqlEnabled
+  ? new DrizzleDataPointRepository()
   : new MemoryDataPointRepository();

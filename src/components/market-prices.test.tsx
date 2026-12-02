@@ -21,4 +21,14 @@ describe("MarketPrices", () => {
     render(<MarketPrices />);
     expect(await screen.findByText(/No stale price is being substituted/)).toBeTruthy();
   });
+
+  it("rejects HTTP 200 envelopes with mismatched source or status", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      status: "ok",
+      dataStatus: "mock",
+      data: [{ timestamp: "2026-12-02T00:00:00+01:00", biddingZone: "SE3", value: 99.06, unit: "EUR/MWh", status: "live", source: "WrongSource", sourceUrl: "https://example.com", retrievedAt: "2026-12-02T12:00:00+01:00", quality: "high" }],
+    }), { status: 200 })));
+    render(<MarketPrices />);
+    expect(await screen.findByText(/No stale price is being substituted/)).toBeTruthy();
+  });
 });

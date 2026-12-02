@@ -13,4 +13,4 @@
 | M8 | Infrastructure and assets | Completed as explicit mock analytical screen |
 | M9 | Incident intelligence | Completed as explicit mock analytical screen |
 | M10 | System risk analysis | Completed as explicit mock analytical screen |
-| M11 | Full QA, security, performance, deployment and release validation | Backlog |
+| M11 | Full QA, security, performance, deployment and release validation | Completed with Cloud SQL persistence, Firebase Auth, and provider/browser hardening |

@@ -1,6 +1,10 @@
+import { assertAllowedHttpsUrl, fetchWithGuards, type FetchImplementation } from "./http-guard";
 import type { NormalizedPoint } from "./types";
 
-export type FetchImplementation = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+const MAX_HOURS = 1000;
+const MAX_BYTES = 4_000_000;
+
+export type { FetchImplementation };
 
 export class OpenMeteoProvider {
   constructor(private readonly fetchImpl: FetchImplementation = fetch) {}
@@ -17,21 +21,26 @@ export class OpenMeteoProvider {
     url.searchParams.set("forecast_days", "3");
     url.searchParams.set("timezone", "Europe/Stockholm");
 
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url.toString(), { signal, headers: { Accept: "application/json" }, redirect: "error", cache: "no-store" });
-    } catch {
-      throw new Error("Open-Meteo request failed");
-    }
-    if (!response.ok) throw new Error(`Open-Meteo returned ${response.status}`);
+    assertAllowedHttpsUrl(url.toString(), "api.open-meteo.com", "/v1/forecast");
 
-    const text = await response.text();
-    if (text.length > 4_000_000) throw new Error("Open-Meteo response too large");
+    const text = await fetchWithGuards(this.fetchImpl, url.toString(), {
+      providerLabel: "Open-Meteo",
+      maxBytes: MAX_BYTES,
+      timeoutMs: 8_000,
+      signal,
+    });
+
     let body: unknown;
-    try { body = JSON.parse(text); } catch { throw new Error("Invalid Open-Meteo response"); }
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new Error("Invalid Open-Meteo response");
+    }
 
     const hourly = (body as { hourly?: unknown })?.hourly as Record<string, unknown> | undefined;
-    if (!hourly || !Array.isArray(hourly.time) || hourly.time.length === 0) throw new Error("Invalid Open-Meteo response");
+    if (!hourly || !Array.isArray(hourly.time) || hourly.time.length === 0 || hourly.time.length > MAX_HOURS) {
+      throw new Error("Invalid Open-Meteo response");
+    }
 
     const times = hourly.time as unknown[];
     const fields: Array<{ key: string; subcategory: string; unit: NormalizedPoint["unit"] }> = [
@@ -46,7 +55,9 @@ export class OpenMeteoProvider {
     const points: NormalizedPoint[] = [];
     for (const field of fields) {
       const values = hourly[field.key];
-      if (!Array.isArray(values) || values.length !== times.length) throw new Error("Invalid Open-Meteo response");
+      if (!Array.isArray(values) || values.length !== times.length) {
+        throw new Error("Invalid Open-Meteo response");
+      }
       times.forEach((timestamp, index) => {
         const value = values[index];
         if (typeof timestamp !== "string" || Number.isNaN(Date.parse(timestamp)) || typeof value !== "number" || !Number.isFinite(value)) {

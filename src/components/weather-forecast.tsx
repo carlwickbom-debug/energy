@@ -1,13 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-interface WeatherPoint { timestamp: string; subcategory: string; value: number; unit: string; status: "live"; source: string; retrievedAt: string; quality: string }
+import { useOptionalAuth } from "@/components/auth-provider";
+import {
+  validateWeatherForecastEnvelope,
+  type ValidatedWeatherPoint as WeatherPoint,
+} from "@/lib/providers/envelope-validation";
 
 export function WeatherForecast() {
-  const [location, setLocation] = useState("Stockholm");
+  const auth = useOptionalAuth();
+  const [localLocation, setLocalLocation] = useState<string | null>(null);
   const [points, setPoints] = useState<WeatherPoint[]>([]);
   const [status, setStatus] = useState("loading");
+  const location = localLocation ?? auth?.preferences?.preferredLocation ?? "Stockholm";
 
   useEffect(() => {
     let active = true;
@@ -15,8 +20,9 @@ export function WeatherForecast() {
       .then(async (response) => {
         const body = await response.json();
         if (!active) return;
-        if (!response.ok) { setStatus("unavailable"); setPoints([]); return; }
-        setPoints(body.data ?? []);
+        const validated = validateWeatherForecastEnvelope(body);
+        if (!response.ok || !validated) { setStatus("unavailable"); setPoints([]); return; }
+        setPoints(validated);
         setStatus("live");
       })
       .catch(() => { if (active) { setStatus("unavailable"); setPoints([]); } });
@@ -34,7 +40,15 @@ export function WeatherForecast() {
     <main className="market-shell">
       <header className="market-header">
         <div><p>RENEWABLE WEATHER</p><h1>Weather & Renewable Forecasts</h1></div>
-        <label>Location<select value={location} onChange={(event) => { setStatus("loading"); setPoints([]); setLocation(event.target.value); }} aria-label="Forecast location"><option>Stockholm</option><option>Oslo</option><option>Copenhagen</option><option>Helsinki</option><option>Reykjavik</option><option>Tallinn</option><option>Riga</option><option>Vilnius</option></select></label>
+        <label>Location<select value={location} onChange={(event) => {
+          const nextLocation = event.target.value;
+          setStatus("loading");
+          setPoints([]);
+          setLocalLocation(nextLocation);
+          if (auth?.user && auth.preferences) {
+            void auth.savePreferences({ ...auth.preferences, preferredLocation: nextLocation });
+          }
+        }} aria-label="Forecast location"><option>Stockholm</option><option>Oslo</option><option>Copenhagen</option><option>Helsinki</option><option>Reykjavik</option><option>Tallinn</option><option>Riga</option><option>Vilnius</option></select></label>
       </header>
 
       {status === "loading" && <section className="market-state">Loading Open-Meteo forecast…</section>}

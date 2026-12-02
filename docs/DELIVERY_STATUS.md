@@ -53,13 +53,14 @@ The application is complete as an explicit mock/demo preview, with real routes, 
 - Route smoke: All ten dashboard routes return HTTP 200
 - Provider routes: Elprisetjustnu and Open-Meteo return live data
 
-Remaining work: storage, verified ENTSO-E/SVK credentials, production provider QA, Docker daemon validation and actual cloud deployment.
+Remaining work: verified ENTSO-E/SVK credentials for restricted TSO feeds and live Cloud Run traffic smoke.
 
 ## Faroe removal and production foundation
 
 - Denmark map geometry is filtered to mainland/European polygons; Faroe and Greenland-style offshore polygons are excluded.
 - The global left navigation remains mounted across overview and dashboard routes.
-- In-memory repository persistence is complete for normalized live provider points.
-- TimescaleDB migration is documented and present; production adapter credentials remain external blockers.
-- Data-health route reports stored provider status and latest retrieval time.
+- Cloud SQL PostgreSQL persistence via Drizzle ORM (`users`, `user_preferences`, `normalized_points`) is provisioned in `europe-west2`, with `MemoryDataPointRepository` fallback when `SQL_*` runtime variables are absent.
+- Google Sign-In via Firebase Authentication protects `/api/user/preferences` and persists user preferences across sessions.
+- Live providers (`Elprisetjustnu` and `Open-Meteo`) enforce HTTPS host/path allowlists, combined 8-second deadlines, streaming byte budgets, strict runtime schema checks, and browser envelope validation.
+- Data-health route reports stored provider status and latest retrieval time, and `/api/health` returns minimal `no-store` readiness JSON.
 

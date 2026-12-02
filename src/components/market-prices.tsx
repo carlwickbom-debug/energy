@@ -1,23 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-
-interface PricePoint {
-  timestamp: string;
-  biddingZone: string;
-  value: number;
-  unit: "EUR/MWh";
-  status: "live";
-  source: string;
-  sourceUrl: string;
-  retrievedAt: string;
-  quality: "high" | "medium" | "low";
-}
+import { useOptionalAuth } from "@/components/auth-provider";
+import {
+  validateMarketPricesEnvelope,
+  type ValidatedPricePoint as PricePoint,
+} from "@/lib/providers/envelope-validation";
 
 export function MarketPrices() {
-  const [zone, setZone] = useState("SE3");
+  const auth = useOptionalAuth();
+  const [localZone, setLocalZone] = useState<string | null>(null);
   const [points, setPoints] = useState<PricePoint[]>([]);
   const [status, setStatus] = useState("loading");
+  const zone = localZone ?? auth?.preferences?.preferredZone ?? "SE3";
 
   useEffect(() => {
     let active = true;
@@ -25,12 +20,13 @@ export function MarketPrices() {
       .then(async (response) => {
         const body = await response.json();
         if (!active) return;
-        if (!response.ok) {
+        const validated = validateMarketPricesEnvelope(body);
+        if (!response.ok || !validated) {
           setStatus("unavailable");
           setPoints([]);
           return;
         }
-        setPoints(body.data ?? []);
+        setPoints(validated);
         setStatus("live");
       })
       .catch(() => {
@@ -52,7 +48,15 @@ export function MarketPrices() {
     <main className="market-shell">
       <header className="market-header">
         <div><p>MARKET DATA</p><h1>Markets & Prices</h1></div>
-        <label>Zone<select value={zone} onChange={(event) => { setStatus("loading"); setPoints([]); setZone(event.target.value); }} aria-label="Bidding zone"><option>SE1</option><option>SE2</option><option>SE3</option><option>SE4</option></select></label>
+        <label>Zone<select value={zone} onChange={(event) => {
+          const nextZone = event.target.value;
+          setStatus("loading");
+          setPoints([]);
+          setLocalZone(nextZone);
+          if (auth?.user && auth.preferences) {
+            void auth.savePreferences({ ...auth.preferences, preferredZone: nextZone });
+          }
+        }} aria-label="Bidding zone"><option>SE1</option><option>SE2</option><option>SE3</option><option>SE4</option></select></label>
       </header>
 
       {status === "loading" && <section className="market-state">Loading live Swedish spot prices…</section>}

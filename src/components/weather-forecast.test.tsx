@@ -22,4 +22,14 @@ describe("WeatherForecast", () => {
     render(<WeatherForecast />);
     expect(await screen.findByText(/No stale weather forecast is being substituted/)).toBeTruthy();
   });
+
+  it("rejects HTTP 200 envelopes with mismatched source or non-finite values", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      status: "ok",
+      dataStatus: "stale",
+      data: [{ timestamp: "2026-12-02T00:00", subcategory: "temperature", value: 2.1, unit: "°C", status: "live", source: "Unknown", retrievedAt: "2026-12-02T12:00:00Z", quality: "high" }],
+    }), { status: 200 })));
+    render(<WeatherForecast />);
+    expect(await screen.findByText(/No stale weather forecast is being substituted/)).toBeTruthy();
+  });
 });
