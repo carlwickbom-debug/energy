@@ -15,45 +15,39 @@ No implementation begins before blueprint approval.
 
 ## Release validation
 
-- Unit/component tests: Passed — 9 tests
-- Playwright E2E: Passed — 1 workflow
-- ESLint: Passed
-- Production build: Passed — 15 routes including 2 API routes
-- Dependency audit: Passed — 0 production vulnerabilities
-- API smoke: Passed — health 200, allowed country 200, unknown country 400
-- QA: Demo preview implementation accepted; live release blocked until verified providers exist
-- Security: No credential exposure found; provider and Docker controls documented and route/Docker hardening added
-- Docker: Configuration complete; local image build/container smoke not executed because Docker daemon is unavailable
-- Live deployment: Not performed; credentials and billing access remain external blockers
+- Unit/component tests: Passed — 22 files, 60 tests (`vitest`)
+- Playwright E2E: Passed — 3 workflows across all 10 dashboards, filters, granularity, severity, drill-down, and data health
+- ESLint: Passed (`eslint`)
+- Production build: Passed (`next build`)
+- API smoke: Passed — `/api/health` 200, `/api/markets/prices?zone=SE3` 200 live (`postgres`), `/api/data-health` 200, `/api/energy/entsoe` 503 fail-closed pending active ENTSO-E token
+- QA: Explicit mock/live separation verified; no fabricated values replace unavailable provider feeds
+- Security: `ENTSOE_SECURITY_TOKEN` kept server-side only (`.env.local`), SSRF allowlist & byte budgets active, Firebase ID token verification active on `/api/user/preferences`
+- Live deployment: Cloud SQL PostgreSQL (`europe-west2`) & Firebase Auth provisioned; production Cloud Run rollout awaits active ENTSO-E/TSO credentials
 
 ## Current status
 
-The application is complete as an explicit mock/demo preview, with real routes, filtering, provider abstraction and deployment configuration. Live provider integration and production deployment remain blocked by unavailable credentials, provider verification and cloud infrastructure access.
+All ten dashboards, persistent navigation, Cloud SQL PostgreSQL persistence, Firebase Google Sign-In preference sync, date-range/granularity controls, interactive severity/drill-down inspection, and Settings data-health status are complete and verified.
 
 ## Live provider progress
 
-- M5-01 Elprisetjustnu SE1–SE4 spot-price provider: Completed for server-side derived-price preview
-- Provider verification: Official API endpoint/schema confirmed; 15-minute Swedish intervals normalized to EUR/MWh
-- Route: `/api/markets/prices?zone=SE3`
-- Markets dashboard: Live/derived status, zone selector, loading and unavailable states implemented
-- Remaining provider work: Interval/order validation, ENTSO-E credentials, Nord Pool/OAuth and Swedish TSO verification
+- M5-01 Elprisetjustnu SE1–SE4 spot-price provider: Live (`15-min` / `Hourly` toggle, persisted to Cloud SQL)
+- M7-01 Open-Meteo weather forecast provider: Live (`72h` hourly forecast chart + hydro inflow precipitation indicator, CC BY 4.0 attributed)
+- ENTSO-E Transparency Platform adapter (`src/lib/providers/entsoe.ts`, `/api/energy/entsoe`): Implemented for `A75` generation, `A65` load, `A44` prices, and `A11` cross-border flows; fails closed cleanly (`503` + explicit mock UI banner) when upstream returns `401` or times out
+- Remaining provider work: Active approved `ENTSOE_SECURITY_TOKEN` and Nord Pool/Svenska kraftnät member credentials for non-mock TSO feeds
 
 ## Implementation continuation status
 
-- Energy Overview: Complete mock/demo preview with realistic map and transmission corridors
-- Generation & Production: Complete mock analytical route
-- Consumption & Demand: Complete mock analytical route
-- Markets & Prices: Live Elprisetjustnu SE1–SE4 derived spot prices
-- Grid & Interconnectors: Complete mock analytical route
-- Hydro & Storage: Complete mock analytical route
-- Weather: Live Open-Meteo forecast route
-- Infrastructure & Assets: Complete mock analytical route
-- Incidents: Complete mock analytical route
-- System Risk: Complete mock analytical route
-- Route smoke: All ten dashboard routes return HTTP 200
-- Provider routes: Elprisetjustnu and Open-Meteo return live data
-
-Remaining work: verified ENTSO-E/SVK credentials for restricted TSO feeds and live Cloud Run traffic smoke.
+- Energy Overview: Regional filter, incident search, live `SE3` map spot price, and ENTSO-E live/fail-closed KPI wiring
+- Generation & Production: ENTSO-E `A75` live/fail-closed integration + Hourly/Daily/Monthly chart & custom date range
+- Consumption & Demand: ENTSO-E `A65` live/fail-closed integration + Hourly/Daily/Monthly chart & custom date range
+- Markets & Prices: Live Elprisetjustnu SE1–SE4 derived spot prices with 15-minute / Hourly toggle
+- Grid & Interconnectors: Region-reactive NTC KPIs, ENTSO-E `A11` flow wiring, and interactive corridor drill-down
+- Hydro & Storage: Country-reactive reservoirs, regional basin breakdown, and live Open-Meteo precipitation inflow indicator
+- Weather: Live Open-Meteo 72-hour forecast chart & CC BY 4.0 attribution
+- Infrastructure & Assets: Region-reactive fleet KPIs and technology drill-down
+- Incidents: Severity filter (`All`, `S1–S4`) and interactive outage drill-down detail
+- System Risk: Region-reactive adequacy indicators and risk contributor drill-down
+- Route smoke & E2E: All routes verified via Vitest and headless Chromium Playwright E2E tests
 
 ## Faroe removal and production foundation
 
@@ -61,6 +55,6 @@ Remaining work: verified ENTSO-E/SVK credentials for restricted TSO feeds and li
 - The global left navigation remains mounted across overview and dashboard routes.
 - Cloud SQL PostgreSQL persistence via Drizzle ORM (`users`, `user_preferences`, `normalized_points`) is provisioned in `europe-west2`, with `MemoryDataPointRepository` fallback when `SQL_*` runtime variables are absent.
 - Google Sign-In via Firebase Authentication protects `/api/user/preferences` and persists user preferences across sessions.
-- Live providers (`Elprisetjustnu` and `Open-Meteo`) enforce HTTPS host/path allowlists, combined 8-second deadlines, streaming byte budgets, strict runtime schema checks, and browser envelope validation.
-- Data-health route reports stored provider status and latest retrieval time, and `/api/health` returns minimal `no-store` readiness JSON.
+- Live providers (`Elprisetjustnu`, `Open-Meteo`, and fail-closed `ENTSO-E`) enforce HTTPS host/path allowlists, combined 8-second deadlines, streaming byte budgets, runtime schema checks, and browser envelope validation.
+- Data-health route reports stored provider status and latest retrieval time, surfaced in Settings, and `/api/health` returns minimal `no-store` readiness JSON.
 

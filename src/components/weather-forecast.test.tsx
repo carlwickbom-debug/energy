@@ -14,6 +14,7 @@ describe("WeatherForecast", () => {
     render(<WeatherForecast />);
     await waitFor(() => expect(screen.getByText("Weather & Renewable Forecasts")).toBeTruthy());
     expect(await screen.findByText("2.1 °C")).toBeTruthy();
+    expect(screen.getByRole("img", { name: /stockholm temperature and wind forecast/i })).toBeTruthy();
     expect(screen.getByText(/CC BY 4.0/)).toBeTruthy();
   });
 

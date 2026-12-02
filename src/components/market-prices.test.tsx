@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarketPrices } from "./market-prices";
 
@@ -14,6 +14,9 @@ describe("MarketPrices", () => {
     await waitFor(() => expect(screen.getByText("Markets & Prices")).toBeTruthy());
     expect((await screen.findAllByText("99.06 €/MWh")).length).toBeGreaterThan(0);
     expect(screen.getByText(/Elprisetjustnu.se/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hourly" }));
+    expect(screen.getByText("DAY-AHEAD / HOURLY AVERAGE")).toBeTruthy();
   });
 
   it("does not substitute stale data when the provider fails", async () => {

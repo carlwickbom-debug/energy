@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useEffect, useMemo, useState } from "react";
 import { geoMercator, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import worldTopology from "world-atlas/countries-50m.json";
@@ -15,6 +16,12 @@ import {
 
 const countries = ["Nordic & Baltic", "Sweden", "Norway", "Denmark", "Finland", "Estonia", "Latvia", "Lithuania"];
 
+const INCIDENTS = [
+  { severity: "S2", level: "moderate", title: "Hydro unit maintenance", detail: "SE3 · 280 MW unavailable", age: "14h", country: "Sweden" },
+  { severity: "S1", level: "low", title: "Interconnector capacity reduced", detail: "DK1–DE · 420 MW", age: "3h", country: "Denmark" },
+  { severity: "S1", level: "low", title: "Wind forecast revision", detail: "NO2 · −680 MW expected", age: "1h", country: "Norway" },
+] as const;
+
 const mix = [
   { label: "Hydro", value: 42, color: "#35a7d7" },
   { label: "Wind", value: 24, color: "#74c69d" },
@@ -28,6 +35,22 @@ function formatMw(value: number, unit: "MW" | "GW" = "MW") {
   return `${display.toLocaleString("en-US", { maximumFractionDigits: unit === "GW" ? 2 : 0 })} ${unit}`;
 }
 
+const SOURCE_COLORS: Record<string, string> = {
+  Hydro: "#35a7d7",
+  Wind: "#74c69d",
+  Nuclear: "#a78bfa",
+  Thermal: "#f59e0b",
+  Solar: "#f7d774",
+  Biomass: "#66bb6a",
+  Other: "#8494a5",
+};
+
+interface EntsoePoint {
+  timestamp: string;
+  subcategory: string;
+  value: number;
+}
+
 export function EnergyOverview() {
   const auth = useOptionalAuth();
   const [localSelected, setLocalSelected] = useState<string | null>(null);
@@ -36,9 +59,58 @@ export function EnergyOverview() {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [unit, setUnit] = useState<"MW" | "GW">("MW");
+  const [liveSpotEur, setLiveSpotEur] = useState<number | null>(null);
+  const [liveGenerationPoints, setLiveGenerationPoints] = useState<EntsoePoint[] | null>(null);
+  const [liveLoadPoints, setLiveLoadPoints] = useState<EntsoePoint[] | null>(null);
 
   const savedCountry = auth?.preferences?.preferredCountry;
   const selected = localSelected ?? (savedCountry && countries.includes(savedCountry) ? savedCountry : "Nordic & Baltic");
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/markets/prices?zone=SE3", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const body = await res.json();
+        if (!active || body?.dataStatus !== "live" || !Array.isArray(body?.data) || body.data.length === 0) return;
+        const latest = body.data[body.data.length - 1];
+        if (typeof latest?.value === "number" && Number.isFinite(latest.value)) {
+          setLiveSpotEur(latest.value);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const queryCountry = selected === "Nordic & Baltic" ? "Sweden" : selected;
+    Promise.all([
+      fetch(`/api/energy/entsoe?country=${encodeURIComponent(queryCountry)}&dataset=generation`, { cache: "no-store" })
+        .then(async (res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+      fetch(`/api/energy/entsoe?country=${encodeURIComponent(queryCountry)}&dataset=load`, { cache: "no-store" })
+        .then(async (res) => (res.ok ? res.json() : null))
+        .catch(() => null),
+    ]).then(([genBody, loadBody]) => {
+      if (!active) return;
+      if (genBody?.status === "ok" && genBody?.dataStatus === "live" && Array.isArray(genBody.data) && genBody.data.length > 0) {
+        setLiveGenerationPoints(genBody.data);
+      } else {
+        setLiveGenerationPoints(null);
+      }
+      if (loadBody?.status === "ok" && loadBody?.dataStatus === "live" && Array.isArray(loadBody.data) && loadBody.data.length > 0) {
+        setLiveLoadPoints(loadBody.data);
+      } else {
+        setLiveLoadPoints(null);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [selected]);
 
   const selectCountry = (country: string) => {
     setLocalSelected(country);
@@ -95,6 +167,40 @@ export function EnergyOverview() {
   }, []);
 
   const values = useMemo(() => {
+    if (liveGenerationPoints && liveGenerationPoints.length > 0 && liveLoadPoints && liveLoadPoints.length > 0) {
+      const latestGenTs = liveGenerationPoints.reduce((max, p) => (p.timestamp > max ? p.timestamp : max), liveGenerationPoints[0].timestamp);
+      const latestGenSlice = liveGenerationPoints.filter((p) => p.timestamp === latestGenTs);
+      const byType = new Map<string, number>();
+      let generationTotal = 0;
+      for (const p of latestGenSlice) {
+        if (!Number.isFinite(p.value)) continue;
+        generationTotal += p.value;
+        byType.set(p.subcategory, (byType.get(p.subcategory) ?? 0) + p.value);
+      }
+      const latestLoad = liveLoadPoints[liveLoadPoints.length - 1];
+      if (generationTotal > 0 && latestLoad && Number.isFinite(latestLoad.value)) {
+        const generation = Math.round(generationTotal);
+        const consumption = Math.round(latestLoad.value);
+        const mixForLive = Array.from(byType.entries())
+          .map(([label, mw]) => ({
+            label,
+            value: Math.round((mw / generationTotal) * 100),
+            color: SOURCE_COLORS[label] ?? "#8494a5",
+          }))
+          .sort((a, b) => b.value - a.value);
+        const renewableMw = (byType.get("Hydro") ?? 0) + (byType.get("Wind") ?? 0) + (byType.get("Solar") ?? 0);
+        const renewable = Math.round((renewableMw / generationTotal) * 100);
+        return {
+          generation,
+          consumption,
+          net: generation - consumption,
+          renewable,
+          mix: mixForLive,
+          isLive: true,
+        };
+      }
+    }
+
     const scale = selected === "Nordic & Baltic" ? 1 : selected === "Sweden" ? 0.21 : selected === "Norway" ? 0.19 : selected === "Denmark" ? 0.16 : selected === "Finland" ? 0.18 : 0.13;
     const generation = Math.round(48240 * scale);
     const consumption = Math.round(45920 * scale);
@@ -107,8 +213,21 @@ export function EnergyOverview() {
     const renewable = mixForSelection
       .filter((item) => ["Hydro", "Wind", "Solar"].includes(item.label))
       .reduce((sum, item) => sum + item.value, 0);
-    return { generation, consumption, net: generation - consumption, renewable, mix: mixForSelection };
-  }, [selected]);
+    return { generation, consumption, net: generation - consumption, renewable, mix: mixForSelection, isLive: false };
+  }, [liveGenerationPoints, liveLoadPoints, selected]);
+
+  const filteredIncidents = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return INCIDENTS.filter((incident) => {
+      const matchesCountry = selected === "Nordic & Baltic" || incident.country === selected;
+      const matchesQuery =
+        !query ||
+        incident.title.toLowerCase().includes(query) ||
+        incident.detail.toLowerCase().includes(query) ||
+        incident.country.toLowerCase().includes(query);
+      return matchesCountry && matchesQuery;
+    });
+  }, [searchQuery, selected]);
 
   return (
     <div className="overview-content">
@@ -161,10 +280,10 @@ export function EnergyOverview() {
         {selected !== "Nordic & Baltic" && <div className="selection-banner"><strong>{selected} view</strong><span>Filtered across applicable widgets</span><button onClick={() => selectCountry("Nordic & Baltic")}>Reset</button></div>}
 
         <section className="kpi-grid">
-          <article className="kpi-card"><span className="kpi-label">Total generation</span><strong>{formatMw(values.generation, unit)}</strong><small className="positive">↑ 3.8% <b>vs previous 24h · mock</b></small></article>
-          <article className="kpi-card"><span className="kpi-label">Total consumption</span><strong>{formatMw(values.consumption, unit)}</strong><small>Demand is stable <b>−0.6% · mock</b></small></article>
-          <article className="kpi-card"><span className="kpi-label">Net balance</span><strong>{values.net >= 0 ? "+" : ""}{formatMw(values.net, unit)}</strong><small className="positive">Export balance <b>mock indicator</b></small></article>
-          <article className="kpi-card"><span className="kpi-label">Renewable share</span><strong>{values.renewable}%</strong><small className="positive">↑ 1.9 pp <b>vs 30-day avg</b></small></article>
+          <article className="kpi-card"><span className="kpi-label">Total generation</span><strong>{formatMw(values.generation, unit)}</strong><small className="positive">{values.isLive ? "Live ENTSO-E (A75)" : <>↑ 3.8% <b>vs previous 24h · mock</b></>}</small></article>
+          <article className="kpi-card"><span className="kpi-label">Total consumption</span><strong>{formatMw(values.consumption, unit)}</strong><small>{values.isLive ? "Live ENTSO-E (A65)" : <>Demand is stable <b>−0.6% · mock</b></>}</small></article>
+          <article className="kpi-card"><span className="kpi-label">Net balance</span><strong>{values.net >= 0 ? "+" : ""}{formatMw(values.net, unit)}</strong><small className="positive">{values.net >= 0 ? "Export balance" : "Import balance"} <b>{values.isLive ? "live ENTSO-E" : "mock indicator"}</b></small></article>
+          <article className="kpi-card"><span className="kpi-label">Renewable share</span><strong>{values.renewable}%</strong><small className="positive">{values.isLive ? "From live generation mix" : <>↑ 1.9 pp <b>vs 30-day avg</b></>}</small></article>
         </section>
 
         <section className="dashboard-grid">
@@ -193,7 +312,7 @@ export function EnergyOverview() {
           </article>
 
           <article className="panel map-panel">
-            <header className="panel-header"><div><p>REGIONAL VIEW</p><h2>Nordic & Baltic system</h2></div><span className="live-badge"><i /> MOCK DATA</span></header>
+            <header className="panel-header"><div><p>REGIONAL VIEW</p><h2>Nordic & Baltic system</h2></div><span className="live-badge"><i /> {values.isLive ? "LIVE ENTSO-E" : "MOCK DATA"}</span></header>
             <div className="region-map reference-map" role="img" aria-label="Nordic and Baltic transmission map">
               <svg viewBox="0 0 760 470" aria-hidden="true">
                 <defs>
@@ -217,16 +336,27 @@ export function EnergyOverview() {
                 <g className="reference-zones"><text x="282" y="82">NO5</text><text x="282" y="110">NO4</text><text x="300" y="154">NO3</text><text x="290" y="206">NO2</text><text x="286" y="242">NO1</text><text x="374" y="94">SE1</text><text x="392" y="158">SE2</text><text x="407" y="220">SE3</text><text x="390" y="250">SE4</text><text x="482" y="118">FI</text><text x="342" y="295">DK1</text><text x="348" y="342">DK2</text><text x="530" y="252">EE</text><text x="558" y="289">LV</text><text x="550" y="330">LT</text></g>
                 <g className="reference-flow-values"><text x="382" y="144">1 420 MW</text><text x="350" y="198">980 MW</text><text x="388" y="274">740 MW</text><text x="420" y="342">610 MW</text><text x="548" y="246">640 MW</text><text x="590" y="316">1 180 MW</text><text x="608" y="360">880 MW</text></g>
               </svg>
-              <div className="reference-map-caption"><span>System price</span><strong>36.28 €</strong></div>
+              <div className="reference-map-caption">
+                <span>{liveSpotEur !== null ? "SE3 live spot" : "System price"}</span>
+                <strong>{liveSpotEur !== null ? `${liveSpotEur.toFixed(2)} €` : "36.28 €"}</strong>
+              </div>
               <div className="map-legend"><span><i className="link-normal" />Available flow</span><span><i className="link-limited" />Capacity limited</span></div>
             </div>
           </article>
 
           <article className="panel incidents-panel">
-            <header className="panel-header"><div><p>SYSTEM STATUS</p><h2>Active incidents</h2></div><button className="text-button">View all</button></header>
-            <div className="incident"><span className="severity moderate">S2</span><div><strong>Hydro unit maintenance</strong><small>SE3 · 280 MW unavailable</small></div><time>14h</time></div>
-            <div className="incident"><span className="severity low">S1</span><div><strong>Interconnector capacity reduced</strong><small>DK1–DE · 420 MW</small></div><time>3h</time></div>
-            <div className="incident"><span className="severity low">S1</span><div><strong>Wind forecast revision</strong><small>NO2 · −680 MW expected</small></div><time>1h</time></div>
+            <header className="panel-header"><div><p>SYSTEM STATUS</p><h2>Active incidents</h2></div><Link href="/dashboards/incidents" className="text-button">View all</Link></header>
+            {filteredIncidents.length === 0 ? (
+              <div className="incident"><span className="severity low">—</span><div><strong>No matching incidents</strong><small>Adjust the country or search filter</small></div><time>Now</time></div>
+            ) : (
+              filteredIncidents.map((incident) => (
+                <div key={incident.title} className="incident">
+                  <span className={`severity ${incident.level}`}>{incident.severity}</span>
+                  <div><strong>{incident.title}</strong><small>{incident.detail}</small></div>
+                  <time>{incident.age}</time>
+                </div>
+              ))
+            )}
           </article>
         </section>
       </main>

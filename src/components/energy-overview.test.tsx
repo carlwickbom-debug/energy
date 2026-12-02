@@ -33,4 +33,15 @@ describe("EnergyOverview", () => {
     expect(screen.getByText("SE4")).toBeTruthy();
     expect(screen.getByText("DK2")).toBeTruthy();
   });
+
+  it("filters active incidents via search and links View all to incidents dashboard", () => {
+    render(<EnergyOverview />);
+    const viewAll = screen.getByRole("link", { name: /view all/i });
+    expect(viewAll.getAttribute("href")).toBe("/dashboards/incidents");
+
+    const search = screen.getByRole("textbox", { name: /search assets and events/i });
+    fireEvent.change(search, { target: { value: "DK1" } });
+    expect(screen.getByText("Interconnector capacity reduced")).toBeTruthy();
+    expect(screen.queryByText("Hydro unit maintenance")).toBeNull();
+  });
 });
