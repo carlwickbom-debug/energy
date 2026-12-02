@@ -1,0 +1,88 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+interface PricePoint {
+  timestamp: string;
+  biddingZone: string;
+  value: number;
+  unit: "EUR/MWh";
+  status: "live";
+  source: string;
+  sourceUrl: string;
+  retrievedAt: string;
+  quality: "high" | "medium" | "low";
+}
+
+export function MarketPrices() {
+  const [zone, setZone] = useState("SE3");
+  const [points, setPoints] = useState<PricePoint[]>([]);
+  const [status, setStatus] = useState("loading");
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/markets/prices?zone=${zone}`, { cache: "no-store" })
+      .then(async (response) => {
+        const body = await response.json();
+        if (!active) return;
+        if (!response.ok) {
+          setStatus("unavailable");
+          setPoints([]);
+          return;
+        }
+        setPoints(body.data ?? []);
+        setStatus("live");
+      })
+      .catch(() => {
+        if (active) {
+          setStatus("unavailable");
+          setPoints([]);
+        }
+      });
+    return () => { active = false; };
+  }, [zone]);
+
+  const values = points.map((point) => point.value);
+  const current = values.length ? values[values.length - 1] : null;
+  const average = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  const minimum = values.length ? Math.min(...values) : null;
+  const maximum = values.length ? Math.max(...values) : null;
+
+  return (
+    <main className="market-shell">
+      <header className="market-header">
+        <div><p>MARKET DATA</p><h1>Markets & Prices</h1></div>
+        <label>Zone<select value={zone} onChange={(event) => { setStatus("loading"); setPoints([]); setZone(event.target.value); }} aria-label="Bidding zone"><option>SE1</option><option>SE2</option><option>SE3</option><option>SE4</option></select></label>
+      </header>
+
+      {status === "loading" && <section className="market-state">Loading live Swedish spot prices…</section>}
+      {status === "unavailable" && <section className="market-state">Elprisetjustnu is unavailable. No stale price is being substituted.</section>}
+
+      {status === "live" && (
+        <>
+          <section className="market-kpis">
+            <article><span>Current period</span><strong>{current?.toFixed(2)} €/MWh</strong></article>
+            <article><span>Daily average</span><strong>{average?.toFixed(2)} €/MWh</strong></article>
+            <article><span>Minimum</span><strong>{minimum?.toFixed(2)} €/MWh</strong></article>
+            <article><span>Maximum</span><strong>{maximum?.toFixed(2)} €/MWh</strong></article>
+          </section>
+          <section className="price-panel">
+            <header><div><p>DAY-AHEAD / 15-MINUTE</p><h2>{zone} spot price</h2></div><span className="live-price-badge">LIVE · ELPRISETJUSTNU DERIVED</span></header>
+            <div className="price-bars" role="img" aria-label={`${zone} spot price chart`}>
+              {points.slice(0, 96).map((point, index) => {
+                const span = maximum !== null && minimum !== null ? maximum - minimum : 0;
+                const height = span > 0 ? 20 + ((point.value - minimum!) / span) * 70 : 45;
+                return <i key={`${point.timestamp}-${index}`} style={{ height: `${height}%` }} title={`${point.value.toFixed(2)} €/MWh`} />;
+              })}
+            </div>
+          </section>
+          <footer className="source-footer">
+            <span>Source: <a href="https://www.elprisetjustnu.se/elpris-api" target="_blank" rel="noreferrer">Elprisetjustnu.se</a></span>
+            <span>Derived from ENTSO-E and exchange-rate conversion; excludes VAT, fees and taxes.</span>
+            {points[0] && <span>Updated: {new Date(points[0].retrievedAt).toLocaleString()}</span>}
+          </footer>
+        </>
+      )}
+    </main>
+  );
+}
