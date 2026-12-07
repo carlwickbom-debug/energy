@@ -12,24 +12,18 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "clsx": "^2.1.1",
     "d3-geo": "^3.1.2",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",
-    "echarts": "^6.1.0",
-    "echarts-for-react": "^3.1.0",
     "firebase": "^13.4.0",
     "firebase-admin": "^14.5.1",
     "lucide-react": "^1.85.0",
-    "maplibre-gl": "^6.20.0",
     "next": "16.4.6",
     "pg": "^8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "tailwind-merge": "^3.7.2",
-    "topojson-client": "^3.1.0",
-    "world-atlas": "^2.0.2"
+    "topojson-client": "^3.1.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",

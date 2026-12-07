@@ -1,13 +1,7 @@
 "use client";
 
-import {
-  onIdTokenChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from "firebase/auth";
+import type { User } from "firebase/auth";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { auth, googleAuthProvider } from "@/lib/firebase";
 
 export interface UserPreferences {
   preferredCountry: string;
@@ -51,32 +45,49 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onIdTokenChanged(auth, async (nextUser) => {
-      setUser(nextUser);
-      if (!nextUser) {
-        setIdToken(null);
-        setPreferences(null);
-        setLoading(false);
-        return;
-      }
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
 
-      try {
-        const token = await nextUser.getIdToken();
-        setIdToken(token);
-        await syncSession(token);
-      } catch {
-        setIdToken(null);
-      } finally {
-        setLoading(false);
-      }
-    });
+    Promise.all([import("firebase/auth"), import("@/lib/firebase")])
+      .then(([{ onIdTokenChanged }, { auth }]) => {
+        if (!active) return;
+        unsubscribe = onIdTokenChanged(auth, async (nextUser) => {
+          setUser(nextUser);
+          if (!nextUser) {
+            setIdToken(null);
+            setPreferences(null);
+            setLoading(false);
+            return;
+          }
 
-    return () => unsubscribe();
+          try {
+            const token = await nextUser.getIdToken();
+            setIdToken(token);
+            await syncSession(token);
+          } catch {
+            setIdToken(null);
+          } finally {
+            setLoading(false);
+          }
+        });
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, [syncSession]);
 
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
+      const [{ signInWithPopup }, { auth, googleAuthProvider }] = await Promise.all([
+        import("firebase/auth"),
+        import("@/lib/firebase"),
+      ]);
       const result = await signInWithPopup(auth, googleAuthProvider);
       const token = await result.user.getIdToken();
       setIdToken(token);
@@ -88,6 +99,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOutUser = useCallback(async () => {
     setAuthError(null);
+    const [{ signOut }, { auth }] = await Promise.all([
+      import("firebase/auth"),
+      import("@/lib/firebase"),
+    ]);
     await signOut(auth);
     setIdToken(null);
     setPreferences(null);

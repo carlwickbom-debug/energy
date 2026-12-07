@@ -15,32 +15,32 @@ No implementation begins before blueprint approval.
 
 ## Release validation
 
-- Unit/component tests: Passed — 22 files, 60 tests (`vitest`)
-- Playwright E2E: Passed — 3 workflows across all 10 dashboards, filters, granularity, severity, drill-down, and data health
+- Unit/component tests: Passed — 22+ files, 63 tests (`vitest`)
+- Playwright E2E: Passed — 3 workflows across all 10 dashboards, filters, granularity, severity, drill-down, SE1–SE4 spread, and data health
 - ESLint: Passed (`eslint`)
 - Production build: Passed (`next build`)
-- API smoke: Passed — `/api/health` 200, `/api/markets/prices?zone=SE3` 200 live (`postgres`), `/api/data-health` 200, `/api/energy/entsoe` 503 fail-closed pending active ENTSO-E token
+- API smoke: Passed — `/api/health` 200, `/api/markets/prices?zone=SE3` 200 live (`postgres`), `/api/energy/history` 200 (`postgres`), `/api/data-health` 200, `/api/energy/entsoe` 503 fail-closed pending active ENTSO-E token
 - QA: Explicit mock/live separation verified; no fabricated values replace unavailable provider feeds
 - Security: `ENTSOE_SECURITY_TOKEN` kept server-side only (`.env.local`), SSRF allowlist & byte budgets active, Firebase ID token verification active on `/api/user/preferences`
 - Live deployment: Cloud SQL PostgreSQL (`europe-west2`) & Firebase Auth provisioned; production Cloud Run rollout awaits active ENTSO-E/TSO credentials
 
 ## Current status
 
-All ten dashboards, persistent navigation, Cloud SQL PostgreSQL persistence, Firebase Google Sign-In preference sync, date-range/granularity controls, interactive severity/drill-down inspection, and Settings data-health status are complete and verified.
+All ten dashboards, persistent navigation, Cloud SQL PostgreSQL persistence & history API, Firebase Google Sign-In preference sync, SE1–SE4 spread comparison, date-range/granularity controls, interactive severity/drill-down inspection, and Settings data-health status are complete and verified.
 
 ## Live provider progress
 
-- M5-01 Elprisetjustnu SE1–SE4 spot-price provider: Live (`15-min` / `Hourly` toggle, persisted to Cloud SQL)
+- M5-01 Elprisetjustnu SE1–SE4 spot-price provider: Live (`15-min` / `Hourly` toggle, SE1–SE4 spread comparison, interactive interval inspection, persisted to Cloud SQL)
 - M7-01 Open-Meteo weather forecast provider: Live (`72h` hourly forecast chart + hydro inflow precipitation indicator, CC BY 4.0 attributed)
 - ENTSO-E Transparency Platform adapter (`src/lib/providers/entsoe.ts`, `/api/energy/entsoe`): Implemented for `A75` generation, `A65` load, `A44` prices, and `A11` cross-border flows; fails closed cleanly (`503` + explicit mock UI banner) when upstream returns `401` or times out
 - Remaining provider work: Active approved `ENTSOE_SECURITY_TOKEN` and Nord Pool/Svenska kraftnät member credentials for non-mock TSO feeds
 
 ## Implementation continuation status
 
-- Energy Overview: Regional filter, incident search, live `SE3` map spot price, and ENTSO-E live/fail-closed KPI wiring
+- Energy Overview: Regional filter, incident search, live `SE3` map spot price, canonical KPI formulas, and ENTSO-E live/fail-closed KPI wiring
 - Generation & Production: ENTSO-E `A75` live/fail-closed integration + Hourly/Daily/Monthly chart & custom date range
 - Consumption & Demand: ENTSO-E `A65` live/fail-closed integration + Hourly/Daily/Monthly chart & custom date range
-- Markets & Prices: Live Elprisetjustnu SE1–SE4 derived spot prices with 15-minute / Hourly toggle
+- Markets & Prices: Live Elprisetjustnu SE1–SE4 derived spot prices with 15-minute / Hourly toggle, SE4−SE1 spread, and interval inspection
 - Grid & Interconnectors: Region-reactive NTC KPIs, ENTSO-E `A11` flow wiring, and interactive corridor drill-down
 - Hydro & Storage: Country-reactive reservoirs, regional basin breakdown, and live Open-Meteo precipitation inflow indicator
 - Weather: Live Open-Meteo 72-hour forecast chart & CC BY 4.0 attribution

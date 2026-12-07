@@ -11,6 +11,8 @@
 - Hardened `ElprisetjustnuProvider` and `OpenMeteoProvider` with strict HTTPS allowlists, combined 8-second deadlines, streaming byte budgets, runtime schema checks, and browser envelope validation.
 - Completed sidebar navigation links across all ten dashboards, added Settings data-health status inspection (`/api/data-health`), domain-specific KPIs, region reactivity, severity filters, and drill-down panels on Grid/Assets/Incidents/Risk views, plus basin breakdown and precipitation context on Hydro & Storage.
 - Added shared date-range picker and Hourly/Daily/Monthly granularity controls (`AnalyticalFilterBar`) across analytical views, plus 15-minute/Hourly toggle on Markets & Prices and 72-hour SVG trend on Weather.
+- Added `/api/energy/history` endpoint exposing persisted normalized time-series points from Cloud SQL, and unified `EnergyOverview` and `GenerationProduction` onto shared KPI formulas in `src/lib/energy-kpis.ts`.
+- Upgraded Markets & Prices with live SE1–SE4 bidding-zone comparison cards, North–South spread (`SE4 − SE1`), and interactive interval bar inspection.
 - Implemented server-side `EntsoeProvider` and `/api/energy/entsoe` proxy (`A75` generation, `A65` load, `A44` prices, `A11` cross-border flows) with Cloud SQL persistence and fail-closed mock fallback when upstream rejects or times out.
 
 ## 2026-12-01

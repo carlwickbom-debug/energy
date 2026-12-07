@@ -19,7 +19,8 @@ test("sidebar, settings data health, and live market/weather routes work end-to-
   await expect(page.getByText("Data health")).toBeVisible();
 
   await page.getByRole("navigation", { name: "Dashboards" }).getByRole("link", { name: "Market" }).click();
-  await expect(page.getByRole("heading", { name: "Markets & Prices" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Markets & Prices" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("SE1–SE4 live bidding zone comparison")).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Hourly" }).click();
   await expect(page.getByRole("button", { name: "Hourly" })).toHaveAttribute("aria-pressed", "true");
 

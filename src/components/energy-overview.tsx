@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { geoMercator, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
-import worldTopology from "world-atlas/countries-50m.json";
+import worldTopology from "@/lib/nordic-topology.json";
 import { useOptionalAuth } from "@/components/auth-provider";
+import { calculateNetBalance, calculateRenewableShare } from "@/lib/energy-kpis";
 import { isMainlandDenmarkPolygon } from "@/lib/geography";
 import {
   Bell,
@@ -189,11 +190,11 @@ export function EnergyOverview() {
           }))
           .sort((a, b) => b.value - a.value);
         const renewableMw = (byType.get("Hydro") ?? 0) + (byType.get("Wind") ?? 0) + (byType.get("Solar") ?? 0);
-        const renewable = Math.round((renewableMw / generationTotal) * 100);
+        const renewable = Math.round(calculateRenewableShare(renewableMw, generationTotal) ?? 0);
         return {
           generation,
           consumption,
-          net: generation - consumption,
+          net: calculateNetBalance(generation, consumption),
           renewable,
           mix: mixForLive,
           isLive: true,
@@ -213,7 +214,7 @@ export function EnergyOverview() {
     const renewable = mixForSelection
       .filter((item) => ["Hydro", "Wind", "Solar"].includes(item.label))
       .reduce((sum, item) => sum + item.value, 0);
-    return { generation, consumption, net: generation - consumption, renewable, mix: mixForSelection, isLive: false };
+    return { generation, consumption, net: calculateNetBalance(generation, consumption), renewable, mix: mixForSelection, isLive: false };
   }, [liveGenerationPoints, liveLoadPoints, selected]);
 
   const filteredIncidents = useMemo(() => {

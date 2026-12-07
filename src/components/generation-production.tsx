@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { calculateRenewableShare } from "@/lib/energy-kpis";
 import {
   AnalyticalFilterBar,
   getChartViewModel,
@@ -125,7 +126,7 @@ export function GenerationProduction() {
     const renewableMw = (byType.get("Hydro") ?? 0) + (byType.get("Wind") ?? 0) + (byType.get("Solar") ?? 0);
     return {
       generation: Math.round(total),
-      renewablePct: Math.round((renewableMw / total) * 100),
+      renewablePct: Math.round(calculateRenewableShare(renewableMw, total) ?? 0),
       mix,
     };
   }, [livePoints]);
