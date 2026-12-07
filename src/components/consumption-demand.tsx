@@ -136,7 +136,7 @@ export function ConsumptionDemand() {
           {chart.resolutionLabel} · {stats.isLive ? "ENTSO-E Transparency Platform (A65)" : (liveReason ?? "Illustrative demand")}
         </small>
       </div>
-      <section className="analytical-kpis"><article><span>Average demand</span><strong>{stats.average.toLocaleString()} MW</strong></article><article><span>Peak demand</span><strong>{stats.peak.toLocaleString()} MW</strong></article><article><span>Minimum demand</span><strong>{stats.min.toLocaleString()} MW</strong></article><article><span>Forecast error</span><strong>1.2%</strong></article></section>
+      <section className="analytical-kpis"><article><span>Average demand</span><strong>{stats.average.toLocaleString("en-US", { maximumFractionDigits: 0 })} MW</strong></article><article><span>Peak demand</span><strong>{stats.peak.toLocaleString("en-US", { maximumFractionDigits: 0 })} MW</strong></article><article><span>Minimum demand</span><strong>{stats.min.toLocaleString("en-US", { maximumFractionDigits: 0 })} MW</strong></article><article><span>Forecast error</span><strong>1.2%</strong></article></section>
       <section className="analytical-grid">
         <article className="analytical-panel wide">
           <header><div><p>LOAD CURVE · {granularity.toUpperCase()}</p><h2>Consumption profile</h2></div></header>

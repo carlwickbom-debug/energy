@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07
+- Fixed locale-dependent MW formatting across grid, demand, generation, incident, and infrastructure KPI values by using explicit en-US integer grouping.
+- Restored the package lock and installed the declared Firebase, Drizzle, dotenv, and supporting full-stack dependencies.
+- Revalidated all 22 Vitest suites and 60 tests, ESLint, and the Next.js production build.
+
 ## 2026-12-02
 - Provisioned Cloud SQL for PostgreSQL (`europe-west2`) with Drizzle ORM schema (`users`, `user_preferences`, `normalized_points`) and lazy connection pooling.
 - Integrated Google Sign-In via Firebase Authentication and `/api/user/preferences` with Bearer ID token verification.

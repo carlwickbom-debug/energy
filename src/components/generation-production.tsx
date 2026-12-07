@@ -170,8 +170,8 @@ export function GenerationProduction() {
         </small>
       </div>
       <section className="analytical-kpis">
-        <article><span>Total generation</span><strong>{values.generation.toLocaleString()} MW</strong></article>
-        <article><span>Installed capacity</span><strong>{values.capacity.toLocaleString()} MW</strong></article>
+        <article><span>Total generation</span><strong>{values.generation.toLocaleString("en-US", { maximumFractionDigits: 0 })} MW</strong></article>
+        <article><span>Installed capacity</span><strong>{values.capacity.toLocaleString("en-US", { maximumFractionDigits: 0 })} MW</strong></article>
         <article><span>Capacity factor</span><strong>{values.factor}%</strong></article>
         <article><span>Renewable share</span><strong>{values.renewablePct}%</strong></article>
       </section>
@@ -189,7 +189,7 @@ export function GenerationProduction() {
           </div>
           <div className="source-bars">{sources.map(([label, value, color]) => <div key={label}><span>{label}</span><i><b style={{ width: `${Math.min(100, value * 2)}%`, background: color }} /></i><strong>{value}%</strong></div>)}</div>
         </article>
-        <article className="analytical-panel"><header><div><p>FORECAST</p><h2>Actual vs forecast</h2></div></header><div className="forecast-list"><div><span>Actual</span><strong>{values.generation.toLocaleString()} MW</strong></div><div><span>Forecast</span><strong>{Math.round(values.generation * 1.018).toLocaleString()} MW</strong></div><div><span>Forecast error</span><strong>−1.8%</strong></div></div></article>
+        <article className="analytical-panel"><header><div><p>FORECAST</p><h2>Actual vs forecast</h2></div></header><div className="forecast-list"><div><span>Actual</span><strong>{values.generation.toLocaleString("en-US", { maximumFractionDigits: 0 })} MW</strong></div><div><span>Forecast</span><strong>{Math.round(values.generation * 1.018).toLocaleString("en-US", { maximumFractionDigits: 0 })} MW</strong></div><div><span>Forecast error</span><strong>−1.8%</strong></div></div></article>
       </section>
       <footer className="analytical-footer">
         {isLive

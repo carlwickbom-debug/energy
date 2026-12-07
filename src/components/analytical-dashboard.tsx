@@ -8,6 +8,10 @@ import {
   useAnalyticalFilters,
 } from "./analytical-filter-bar";
 
+function formatInteger(value: number) {
+  return value.toLocaleString("en-US", { maximumFractionDigits: 0 });
+}
+
 interface BreakdownEntry {
   label: string;
   pct: number;
@@ -35,7 +39,7 @@ const COUNTRY_SCALE: Record<string, number> = {
 const DOMAIN_PROFILES: Record<string, DomainProfile> = {
   TRANSMISSION: {
     kpis: (scale, country, liveFlowMw) => [
-      ["Cross-border flow", `${(liveFlowMw ?? Math.round(6420 * scale)).toLocaleString()} MW`],
+      ["Cross-border flow", `${formatInteger(liveFlowMw ?? Math.round(6420 * scale))} MW`],
       ["NTC utilization", `${Math.round(64 + 10 * scale)}%`],
       ["Congestion events", `${Math.max(1, Math.round(4 * scale))} active`],
       ["System frequency", country === "Denmark" ? "50.00 Hz" : "50.01 Hz"],
@@ -55,7 +59,7 @@ const DOMAIN_PROFILES: Record<string, DomainProfile> = {
       ["Monitored assets", `${Math.round(312 * scale)} units`],
       ["Installed capacity", `${(63.4 * scale).toFixed(1)} GW`],
       ["Fleet availability", `${(92.5 + 1.6 * scale).toFixed(1)}%`],
-      ["Planned outages", `${Math.round(1480 * scale).toLocaleString()} MW`],
+      ["Planned outages", `${formatInteger(Math.round(1480 * scale))} MW`],
     ],
     trendLabel: "Available generation & grid capacity",
     breakdownTitle: "Capacity by technology",
@@ -70,7 +74,7 @@ const DOMAIN_PROFILES: Record<string, DomainProfile> = {
   INCIDENTS: {
     kpis: (scale) => [
       ["Active incidents", `${Math.max(1, Math.round(4 * scale))} notices`],
-      ["Affected capacity", `${Math.round(1380 * scale).toLocaleString()} MW`],
+      ["Affected capacity", `${formatInteger(Math.round(1380 * scale))} MW`],
       ["Highest severity", scale >= 0.3 ? "S2 · Moderate" : "S1 · Low"],
       ["Mean resolution", "6.4 h"],
     ],
