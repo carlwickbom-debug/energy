@@ -10,6 +10,21 @@ test("energy overview supports country filter, search, and reset", async ({ page
 
   await page.getByRole("textbox", { name: /search assets and events/i }).fill("DK1");
   await expect(page.getByText("Interconnector capacity reduced")).toBeVisible();
+  await page.getByRole("button", { name: /interconnector capacity reduced/i }).click();
+  await expect(page.getByRole("region", { name: /incident details for interconnector capacity reduced/i })).toBeVisible();
+  await page.getByRole("button", { name: /inspect DK1–DE on map/i }).click();
+  await expect(page.getByRole("region", { name: /interconnector details for DK1–DE/i })).toBeVisible();
+  await page.getByRole("button", { name: /close interconnector details/i }).click();
+  await page.getByRole("button", { name: /close incident details/i }).click();
+  await page.getByRole("textbox", { name: /search assets and events/i }).fill("");
+
+  await page.getByRole("button", { name: /NO2 to GB interconnector/i }).click();
+  await expect(page.getByRole("region", { name: /interconnector details for NO2–GB/i })).toBeVisible();
+  await expect(page.getByRole("progressbar", { name: /capacity utilization/i })).toBeVisible();
+  await page.getByRole("button", { name: "7D history" }).click();
+  await expect(page.getByRole("button", { name: "7D history" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: /close interconnector details/i }).click();
+  await expect(page.getByRole("region", { name: /interconnector details for NO2–GB/i })).not.toBeVisible();
 });
 
 test("sidebar, settings data health, and live market/weather routes work end-to-end", async ({ page }) => {
