@@ -41,7 +41,10 @@ export function InterconnectorInspector({
   const utilizationPct = getInterconnectorUtilizationPct(activeFlowMw, activeCapacityMw);
   const headroomMw = getInterconnectorHeadroomMw(activeFlowMw, activeCapacityMw);
   const deratedMw = Math.max(0, corridor.nominalCapacityMw - corridor.availableCapacityMw);
-  const priceSpreadEur = corridor.toPriceEur - corridor.fromPriceEur;
+  const hasPrices = corridor.fromPriceEur !== null && corridor.toPriceEur !== null;
+  const priceSpreadEur = hasPrices
+    ? (corridor.toPriceEur as number) - (corridor.fromPriceEur as number)
+    : null;
   const summary = useMemo(() => summarizeInterconnectorHistory(history), [history]);
 
   const chartGeometry = useMemo(() => {
@@ -78,6 +81,16 @@ export function InterconnectorInspector({
   }, [corridor.nominalCapacityMw, history]);
 
   const isLimited = corridor.status === "limited" || utilizationPct >= 85;
+  const flowSummaryText =
+    activeFlowMw === 0
+      ? `Zero physical exchange is currently scheduled on ${corridor.corridorName} between ${corridor.fromZone} and ${corridor.toZone}, leaving all ${formatCorridorFlow(activeCapacityMw, unit)} of NTC capacity available.`
+      : `${corridor.corridorName} is transferring ${formatCorridorFlow(activeFlowMw, unit)} between ${corridor.fromZone} (${corridor.fromCountry}) and ${corridor.toZone} (${corridor.toCountry}) — ${utilizationPct.toFixed(1)}% of its ${formatCorridorFlow(activeCapacityMw, unit)} available NTC ceiling (${formatCorridorFlow(headroomMw, unit)} headroom remaining).`;
+  const priceContextText =
+    hasPrices && priceSpreadEur !== null
+      ? Math.abs(priceSpreadEur) < 0.5
+        ? `Zone spot prices are nearly converged (${corridor.fromZone} ${(corridor.fromPriceEur as number).toFixed(2)} €/MWh vs ${corridor.toZone} ${(corridor.toPriceEur as number).toFixed(2)} €/MWh).`
+        : `${priceSpreadEur > 0 ? corridor.toZone : corridor.fromZone} is trading ${Math.abs(priceSpreadEur).toFixed(2)} €/MWh higher than ${priceSpreadEur > 0 ? corridor.fromZone : corridor.toZone}, driving cross-zonal arbitrage across the ${corridor.technology.toLowerCase()}.`
+      : null;
 
   return (
     <aside
@@ -109,6 +122,11 @@ export function InterconnectorInspector({
         >
           <X size={15} />
         </button>
+      </div>
+
+      <div className="inspector-explanation">
+        <p>{flowSummaryText}</p>
+        {priceContextText && <p className="inspector-explanation-price">{priceContextText}</p>}
       </div>
 
       <div className="inspector-kpis">
@@ -147,7 +165,9 @@ export function InterconnectorInspector({
           <span>Remaining headroom</span>
           <strong className="tabular-nums">{formatCorridorFlow(headroomMw, unit)}</strong>
           <small className="tabular-nums">
-            Price spread {priceSpreadEur >= 0 ? "+" : ""}{priceSpreadEur.toFixed(2)} €/MWh
+            {priceSpreadEur !== null
+              ? `Price spread ${priceSpreadEur >= 0 ? "+" : ""}${priceSpreadEur.toFixed(2)} €/MWh`
+              : "Spot spread unavailable"}
           </small>
         </div>
       </div>
@@ -266,7 +286,7 @@ export function InterconnectorInspector({
                   <td className="num">{formatCorridorFlow(row.flowMw, unit)}</td>
                   <td className="num">{formatCorridorFlow(row.capacityMw, unit)}</td>
                   <td className="num">{row.utilizationPct.toFixed(1)}%</td>
-                  <td className="num">+{row.priceSpreadEur.toFixed(2)} €</td>
+                  <td className="num">{row.priceSpreadEur.toFixed(2)} €</td>
                 </tr>
               ))}
             </tbody>
@@ -276,7 +296,7 @@ export function InterconnectorInspector({
 
       <footer className="inspector-footer">
         <span>
-          TSOs: {corridor.tsoOperators} · {corridor.fromZone} {corridor.fromPriceEur.toFixed(2)} € → {corridor.toZone} {corridor.toPriceEur.toFixed(2)} € · Reference TSO corridor model
+          TSOs: {corridor.tsoOperators} · {corridor.fromZone} {corridor.fromPriceEur !== null ? `${corridor.fromPriceEur.toFixed(2)} €` : "—"} → {corridor.toZone} {corridor.toPriceEur !== null ? `${corridor.toPriceEur.toFixed(2)} €` : "—"} · {corridor.dataSource}
         </span>
         <Link href="/dashboards/grid" className="inspector-grid-link">
           Grid view

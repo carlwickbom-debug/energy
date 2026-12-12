@@ -1,8 +1,8 @@
-import { MockEnergyProvider } from "./mock-provider";
+import { NordicLiveProvider } from "./nordic-live";
 import type { EnergyProvider } from "./types";
 
-export const providerRegistry: EnergyProvider[] = [new MockEnergyProvider()];
+export const providerRegistry: EnergyProvider[] = [new NordicLiveProvider()];
 
-export function getProvider(id = "mock-energy-demo") {
+export function getProvider(id = "nordic-live-tso") {
   return providerRegistry.find((provider) => provider.id === id);
 }

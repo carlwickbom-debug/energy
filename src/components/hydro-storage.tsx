@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import { X } from "lucide-react";
 import {
   AnalyticalFilterBar,
-  getChartViewModel,
   useAnalyticalFilters,
 } from "./analytical-filter-bar";
 
@@ -18,23 +19,44 @@ const COUNTRIES = [
   "Lithuania",
 ] as const;
 
-const CAPITAL_FOR_COUNTRY: Record<string, string> = {
-  "Nordic & Baltic": "Oslo",
-  Norway: "Oslo",
-  Sweden: "Stockholm",
-  Finland: "Helsinki",
-  Denmark: "Copenhagen",
-  Estonia: "Tallinn",
-  Latvia: "Riga",
-  Lithuania: "Vilnius",
-};
+interface HydroPayload {
+  status: string;
+  dataStatus: "live" | "unavailable";
+  source: string;
+  city: string;
+  latestDate: string;
+  trendSubtitle?: string;
+  trendTitle?: string;
+  kpis: {
+    reservoirFillPct: number;
+    storedGwh: number;
+    capacityGwh: number;
+    hydroOutputMw: number;
+    windOutputMw: number;
+    weeklyChangePct: number;
+    hydroSharePct: number;
+  };
+  precipitationMm: number | null;
+  areas: Array<{
+    code: string;
+    label: string;
+    fillPct: number;
+    storedTwh: number;
+    capacityTwh: number;
+    changePct: number;
+    date: string;
+  }>;
+  trendPath: string;
+  ticks: string[];
+}
 
-const BASIN_STORAGE = [
-  { name: "NO1–NO5 Fjords", country: "Norway", fillPct: 74, storedGwh: "62,400 GWh" },
-  { name: "SE1–SE2 Northern Basins", country: "Sweden", fillPct: 71, storedGwh: "26,800 GWh" },
-  { name: "Kemijoki & Oulujoki", country: "Finland", fillPct: 68, storedGwh: "3,950 GWh" },
-  { name: "Daugava Cascade", country: "Latvia", fillPct: 64, storedGwh: "1,120 GWh" },
-] as const;
+type HydroWidgetId =
+  | "kpi-fill"
+  | "kpi-stored"
+  | "kpi-output"
+  | "kpi-delta"
+  | `basin:${string}`
+  | `status:${string}`;
 
 export function HydroStorage() {
   const {
@@ -50,42 +72,58 @@ export function HydroStorage() {
     setGranularity,
   } = useAnalyticalFilters("Nordic & Baltic");
 
-  const [livePrecipMm, setLivePrecipMm] = useState<number | null>(null);
+  const [hydroData, setHydroData] = useState<HydroPayload | null>(null);
+  const [feedState, setFeedState] = useState<"loading" | "live" | "unavailable">("loading");
+  const [selectedWidget, setSelectedWidget] = useState<HydroWidgetId | null>(null);
 
   useEffect(() => {
     let active = true;
-    const city = CAPITAL_FOR_COUNTRY[country] ?? "Oslo";
-    fetch(`/api/weather/forecast?location=${encodeURIComponent(city)}`, { cache: "no-store" })
-      .then(async (res) => (res.ok ? res.json() : null))
-      .then((body) => {
-        if (!active || body?.dataStatus !== "live" || !Array.isArray(body?.data)) return;
-        const precip = body.data.find((p: { subcategory?: string; value?: number }) => p.subcategory === "precipitation");
-        if (typeof precip?.value === "number" && Number.isFinite(precip.value)) {
-          setLivePrecipMm(precip.value);
+    const controller = new AbortController();
+    const params = new URLSearchParams({
+      country,
+      range,
+      granularity,
+      startDate,
+      endDate,
+    });
+    fetch(`/api/energy/hydro?${params.toString()}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        const body = (await res.json().catch(() => null)) as HydroPayload | null;
+        if (!active || controller.signal.aborted) return;
+        if (res.ok && body?.dataStatus === "live") {
+          setHydroData(body);
+          setFeedState("live");
+        } else {
+          setHydroData(null);
+          setFeedState("unavailable");
         }
       })
       .catch(() => {
-        if (active) setLivePrecipMm(null);
+        if (active && !controller.signal.aborted) {
+          setHydroData(null);
+          setFeedState("unavailable");
+        }
       });
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [country]);
+  }, [country, range, granularity, startDate, endDate]);
 
-  const scale =
-    country === "Norway"
-      ? 0.31
-      : country === "Sweden"
-        ? 0.29
-        : country === "Finland"
-          ? 0.18
-          : country === "Denmark"
-            ? 0.06
-            : 1;
-  const chart = getChartViewModel(granularity, startDate, endDate);
-  const visibleBasins = BASIN_STORAGE.filter(
-    (basin) => country === "Nordic & Baltic" || basin.country === country,
-  );
+  const resolutionLabel = `${granularity.charAt(0).toUpperCase()}${granularity.slice(1)} · ${startDate} to ${endDate}`;
+  const isLive = feedState === "live" && Boolean(hydroData);
+
+  const toggleWidget = (id: HydroWidgetId) => {
+    setSelectedWidget((curr) => (curr === id ? null : id));
+  };
+
+  const selectedBasin =
+    selectedWidget?.startsWith("basin:") && hydroData
+      ? hydroData.areas.find((b) => b.code === selectedWidget.slice(6)) ?? null
+      : null;
 
   return (
     <main className="analytical-shell">
@@ -95,7 +133,11 @@ export function HydroStorage() {
           areaLabel="Country"
           areas={COUNTRIES}
           selectedArea={country}
-          onAreaChange={setCountry}
+          onAreaChange={(nextCountry) => {
+            setFeedState("loading");
+            setSelectedWidget(null);
+            setCountry(nextCountry);
+          }}
           range={range}
           onRangeChange={handleRangeChange}
           startDate={startDate}
@@ -106,55 +148,214 @@ export function HydroStorage() {
           onGranularityChange={setGranularity}
         />
       </header>
-      <div className="mock-banner">
-        <span>Mock dataset</span>
+      <div className="telemetry-banner">
+        <span>{isLive ? "Live NVE & Statnett" : feedState === "unavailable" ? "Source unavailable" : "Syncing live feed…"}</span>
         <b>{country} · {range}</b>
-        <small>{chart.resolutionLabel} · Illustrative reservoirs</small>
+        <small>
+          {resolutionLabel} · {isLive ? `NVE Week ${hydroData?.latestDate} · Open-Meteo inflow` : "Fetching NVE reservoir statistics"}
+        </small>
       </div>
-      <section className="analytical-kpis">
-        <article><span>Reservoir fill</span><strong>{Math.round(68 * scale + 21)}%</strong></article>
-        <article><span>Stored energy</span><strong>{Math.round(184000 * scale).toLocaleString()} GWh</strong></article>
-        <article><span>Hydro output</span><strong>{Math.round(12600 * scale).toLocaleString()} MW</strong></article>
-        <article><span>Pumped storage</span><strong>{Math.round(3200 * scale).toLocaleString()} MW</strong></article>
+      <section className="analytical-kpis" aria-label="Interactive hydrology KPIs">
+        <button
+          type="button"
+          className={`analytical-kpi-btn${selectedWidget === "kpi-fill" ? " is-selected" : ""}`}
+          aria-pressed={selectedWidget === "kpi-fill"}
+          onClick={() => toggleWidget("kpi-fill")}
+        >
+          <span>NVE reservoir fill</span>
+          <strong>{hydroData ? `${hydroData.kpis.reservoirFillPct.toFixed(1)}%` : "—%"}</strong>
+        </button>
+        <button
+          type="button"
+          className={`analytical-kpi-btn${selectedWidget === "kpi-stored" ? " is-selected" : ""}`}
+          aria-pressed={selectedWidget === "kpi-stored"}
+          onClick={() => toggleWidget("kpi-stored")}
+        >
+          <span>Stored hydro energy</span>
+          <strong>{hydroData ? `${hydroData.kpis.storedGwh.toLocaleString("en-US")} GWh` : "— GWh"}</strong>
+        </button>
+        <button
+          type="button"
+          className={`analytical-kpi-btn${selectedWidget === "kpi-output" ? " is-selected" : ""}`}
+          aria-pressed={selectedWidget === "kpi-output"}
+          onClick={() => toggleWidget("kpi-output")}
+        >
+          <span>Live hydro output ({country === "Nordic & Baltic" ? "Nordic" : country})</span>
+          <strong>{hydroData ? `${hydroData.kpis.hydroOutputMw.toLocaleString("en-US")} MW` : "— MW"}</strong>
+        </button>
+        <button
+          type="button"
+          className={`analytical-kpi-btn${selectedWidget === "kpi-delta" ? " is-selected" : ""}`}
+          aria-pressed={selectedWidget === "kpi-delta"}
+          onClick={() => toggleWidget("kpi-delta")}
+        >
+          <span>Weekly reservoir delta</span>
+          <strong>
+            {hydroData
+              ? `${hydroData.kpis.weeklyChangePct >= 0 ? "+" : ""}${hydroData.kpis.weeklyChangePct.toFixed(1)} pp`
+              : "— pp"}
+          </strong>
+        </button>
       </section>
+
+      {selectedWidget && hydroData && (
+        <section className="analytical-insight-drawer tabular-nums" role="region" aria-label="Hydrology widget details">
+          <div className="analytical-drawer-head">
+            <div>
+              <p>HYDROLOGY DETAIL · {country.toUpperCase()}</p>
+              <h3>
+                {selectedBasin
+                  ? `${selectedBasin.label} Basin Storage Balance`
+                  : "Nordic Hydro Reservoir Headroom & Inflow Balance"}
+              </h3>
+            </div>
+            <button
+              type="button"
+              className="inspector-close"
+              aria-label="Close hydrology widget details"
+              onClick={() => setSelectedWidget(null)}
+            >
+              <X size={14} />
+            </button>
+          </div>
+          <div className="analytical-drawer-grid">
+            {selectedBasin ? (
+              <>
+                <div>
+                  <span>Stored vs basin capacity</span>
+                  <strong>{selectedBasin.storedTwh} / {selectedBasin.capacityTwh} TWh</strong>
+                  <small>Fill rate: {selectedBasin.fillPct.toFixed(1)}% · Remaining headroom: {(selectedBasin.capacityTwh - selectedBasin.storedTwh).toFixed(2)} TWh</small>
+                </div>
+                <div>
+                  <span>Weekly change</span>
+                  <strong>{selectedBasin.changePct >= 0 ? "+" : ""}{selectedBasin.changePct.toFixed(1)} pp</strong>
+                  <small>Reported as of NVE snapshot {selectedBasin.date}</small>
+                </div>
+                <div>
+                  <span>Zone price coupling</span>
+                  <strong>{selectedBasin.code} Spot Market</strong>
+                  <small>
+                    <Link href="/dashboards/markets" className="text-[#8ec8f5] hover:underline">Open {selectedBasin.code} market prices</Link>
+                  </small>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <span>Unused reservoir headroom</span>
+                  <strong>{Math.max(0, hydroData.kpis.capacityGwh - hydroData.kpis.storedGwh).toLocaleString("en-US")} GWh</strong>
+                  <small>Out of {hydroData.kpis.capacityGwh.toLocaleString("en-US")} GWh total NVE capacity.</small>
+                </div>
+                <div>
+                  <span>Hydro + Wind live synergy</span>
+                  <strong>{(hydroData.kpis.hydroOutputMw + hydroData.kpis.windOutputMw).toLocaleString("en-US")} MW</strong>
+                  <small>Hydro {hydroData.kpis.hydroSharePct}% of total regional generation.</small>
+                </div>
+                <div>
+                  <span>Inflow weather driver</span>
+                  <strong>
+                    {hydroData.precipitationMm !== null ? `${hydroData.precipitationMm.toFixed(1)} mm/h (${hydroData.city})` : "Monitoring"}
+                  </strong>
+                  <small>
+                    <Link href="/dashboards/weather" className="text-[#8ec8f5] hover:underline">Open hydrological rainfall forecast</Link>
+                  </small>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
+
       <section className="analytical-grid">
         <article className="analytical-panel wide">
-          <header><div><p>RESERVOIRS · {granularity.toUpperCase()}</p><h2>Reservoir fill trend</h2></div></header>
+          <header>
+            <div>
+              <p>{hydroData?.trendSubtitle ?? "RESERVOIRS · 24-WEEK NVE SERIES"}</p>
+              <h2>{hydroData?.trendTitle ?? "Reservoir fill trend"}</h2>
+            </div>
+          </header>
           <div className="analytical-chart">
-            <svg viewBox="0 0 800 220" role="img" aria-label={`Reservoir ${granularity} fill trend`}>
-              <path d={chart.primaryPath} fill="none" stroke="#55a9d6" strokeWidth="4" />
+            <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`Reservoir ${granularity} fill trend`}>
+              {hydroData?.trendPath && <path d={hydroData.trendPath} fill="none" stroke="#55a9d6" strokeWidth="4" />}
             </svg>
             <div className="analytical-axis">
-              {chart.ticks.map((tick, index) => <span key={`${tick}-${index}`}>{tick}</span>)}
+              {(hydroData?.ticks ?? ["Syncing", "NVE", "history"]).map((tick, index) => (
+                <span key={`${tick}-${index}`}>{tick}</span>
+              ))}
             </div>
           </div>
-          {visibleBasins.length > 0 && (
+          {hydroData?.areas && hydroData.areas.length > 0 && (
             <div className="source-bars">
-              {visibleBasins.map((basin) => (
-                <div key={basin.name}>
-                  <span>{basin.name}</span>
-                  <i><b style={{ width: `${basin.fillPct}%`, background: "#55a9d6" }} /></i>
-                  <strong>{basin.fillPct}%</strong>
-                </div>
+              {hydroData.areas.map((basin) => (
+                <button
+                  key={basin.code}
+                  type="button"
+                  className={`clickable-bar-row${selectedWidget === `basin:${basin.code}` ? " is-selected" : ""}`}
+                  aria-pressed={selectedWidget === `basin:${basin.code}`}
+                  onClick={() => toggleWidget(`basin:${basin.code}`)}
+                >
+                  <span>{basin.label} ({basin.storedTwh} TWh)</span>
+                  <i><b style={{ width: `${Math.min(100, basin.fillPct)}%`, background: "#55a9d6" }} /></i>
+                  <strong>{basin.fillPct.toFixed(1)}%</strong>
+                </button>
               ))}
             </div>
           )}
         </article>
         <article className="analytical-panel">
-          <header><div><p>STORAGE</p><h2>Storage status</h2></div></header>
+          <header><div><p>STORAGE</p><h2>Hydrology status</h2></div></header>
           <div className="forecast-list">
-            <div><span>Hydrological status</span><strong>Normal</strong></div>
-            <div><span>vs seasonal average</span><strong>+3.8%</strong></div>
-            <div><span>Battery utilization</span><strong>{Math.round(42 * scale)}%</strong></div>
-            <div>
-              <span>Live inflow precipitation ({CAPITAL_FOR_COUNTRY[country] ?? "Oslo"})</span>
-              <strong>{livePrecipMm !== null ? `${livePrecipMm.toFixed(1)} mm/h` : "Unavailable"}</strong>
-            </div>
+            <button
+              type="button"
+              className={`clickable-stat-row${selectedWidget === "status:share" ? " is-selected" : ""}`}
+              aria-pressed={selectedWidget === "status:share"}
+              onClick={() => toggleWidget("status:share")}
+            >
+              <span>Hydro share of generation</span>
+              <strong>{hydroData ? `${hydroData.kpis.hydroSharePct}%` : "—"}</strong>
+            </button>
+            <button
+              type="button"
+              className={`clickable-stat-row${selectedWidget === "status:cap" ? " is-selected" : ""}`}
+              aria-pressed={selectedWidget === "status:cap"}
+              onClick={() => toggleWidget("status:cap")}
+            >
+              <span>Total NVE capacity</span>
+              <strong>{hydroData ? `${(hydroData.kpis.capacityGwh / 1000).toFixed(1)} TWh` : "—"}</strong>
+            </button>
+            <button
+              type="button"
+              className={`clickable-stat-row${selectedWidget === "status:change" ? " is-selected" : ""}`}
+              aria-pressed={selectedWidget === "status:change"}
+              onClick={() => toggleWidget("status:change")}
+            >
+              <span>Weekly fill change</span>
+              <strong>
+                {hydroData
+                  ? `${hydroData.kpis.weeklyChangePct >= 0 ? "+" : ""}${hydroData.kpis.weeklyChangePct.toFixed(1)}%`
+                  : "—"}
+              </strong>
+            </button>
+            <button
+              type="button"
+              className={`clickable-stat-row${selectedWidget === "status:precip" ? " is-selected" : ""}`}
+              aria-pressed={selectedWidget === "status:precip"}
+              onClick={() => toggleWidget("status:precip")}
+            >
+              <span>Live inflow precipitation ({hydroData?.city ?? "Oslo"})</span>
+              <strong>
+                {hydroData?.precipitationMm !== null && hydroData?.precipitationMm !== undefined
+                  ? `${hydroData.precipitationMm.toFixed(1)} mm/h`
+                  : "—"}
+              </strong>
+            </button>
           </div>
         </article>
       </section>
       <footer className="analytical-footer">
-        Mock hydro/storage data · Source: internal demonstration dataset · Inflow weather: Open-Meteo (CC BY 4.0) · {chart.resolutionLabel} · Quality: low · Unit: GWh/MW
+        {isLive
+          ? `Live hydro telemetry · Source: ${hydroData?.source} · ${resolutionLabel} · Quality: high · Unit: GWh/MW`
+          : `Live hydro telemetry status: ${feedState} · ${resolutionLabel}`}
       </footer>
     </main>
   );

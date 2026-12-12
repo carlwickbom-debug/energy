@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { Calendar } from "lucide-react";
 
-export type ChartGranularity = "hourly" | "daily" | "monthly";
+import { diffIsoDays, getDefaultDateRange, shiftIsoDate, type ChartGranularity } from "@/lib/time-granularity";
+
+export type { ChartGranularity };
 
 export interface AnalyticalFilterBarProps {
   areaLabel: string;
@@ -20,33 +22,47 @@ export interface AnalyticalFilterBarProps {
   onGranularityChange: (granularity: ChartGranularity) => void;
 }
 
-const DEFAULT_END_DATE = "2026-12-02";
-
-function shiftIsoDate(isoDate: string, deltaDays: number): string {
-  const base = new Date(`${isoDate}T00:00:00Z`);
-  if (Number.isNaN(base.getTime())) return isoDate;
-  base.setUTCDate(base.getUTCDate() + deltaDays);
-  return base.toISOString().slice(0, 10);
-}
-
 export function useAnalyticalFilters(initialArea = "Nordic & Baltic") {
+  const initialDates = getDefaultDateRange();
   const [area, setArea] = useState(initialArea);
   const [range, setRange] = useState("24H");
-  const [startDate, setStartDate] = useState("2026-12-01");
-  const [endDate, setEndDate] = useState(DEFAULT_END_DATE);
+  const [startDate, setStartDate] = useState(initialDates.startDate);
+  const [endDate, setEndDate] = useState(initialDates.endDate);
   const [granularity, setGranularity] = useState<ChartGranularity>("hourly");
 
   const handleRangeChange = (nextRange: string) => {
+    const today = getDefaultDateRange().endDate;
     setRange(nextRange);
+    setEndDate(today);
     if (nextRange === "1H" || nextRange === "24H") {
-      setStartDate(shiftIsoDate(endDate, -1));
+      setStartDate(shiftIsoDate(today, -1));
       setGranularity("hourly");
     } else if (nextRange === "7D") {
-      setStartDate(shiftIsoDate(endDate, -7));
+      setStartDate(shiftIsoDate(today, -7));
       setGranularity("daily");
     } else if (nextRange === "30D") {
-      setStartDate(shiftIsoDate(endDate, -30));
+      setStartDate(shiftIsoDate(today, -30));
       setGranularity("daily");
+    }
+  };
+
+  const handleGranularityChange = (nextGranularity: ChartGranularity) => {
+    setGranularity(nextGranularity);
+    if (range === "Custom") return;
+    const today = getDefaultDateRange().endDate;
+    const span = diffIsoDays(startDate, endDate);
+    if (nextGranularity === "daily" && span < 3) {
+      setRange("7D");
+      setEndDate(today);
+      setStartDate(shiftIsoDate(today, -7));
+    } else if (nextGranularity === "monthly" && span < 60) {
+      setRange("6M");
+      setEndDate(today);
+      setStartDate(shiftIsoDate(today, -180));
+    } else if (nextGranularity === "hourly" && span > 31) {
+      setRange("24H");
+      setEndDate(today);
+      setStartDate(shiftIsoDate(today, -1));
     }
   };
 
@@ -78,7 +94,7 @@ export function useAnalyticalFilters(initialArea = "Nordic & Baltic") {
     handleStartDateChange,
     handleEndDateChange,
     granularity,
-    setGranularity,
+    setGranularity: handleGranularityChange,
   };
 }
 

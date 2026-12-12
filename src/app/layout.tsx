@@ -16,6 +16,11 @@ export const metadata: Metadata = {
   title: "Nordic & Baltic Energy Intelligence",
   description:
     "Regional electricity system situational awareness and energy market analytics.",
+  openGraph: {
+    title: "Nordic & Baltic Energy Intelligence",
+    description:
+      "Regional electricity system situational awareness and energy market analytics.",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -10,3 +10,6 @@ playwright-report
 npm-debug.log*
 *.log
 .vscode
+.playwright-cli
+dist
+*.jpeg

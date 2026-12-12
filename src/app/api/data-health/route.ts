@@ -3,6 +3,8 @@ import { dataPointRepository } from "@/lib/storage/repository";
 
 const FRESHNESS_MS = 15 * 60 * 1000;
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     const health = await dataPointRepository.getDataHealth();

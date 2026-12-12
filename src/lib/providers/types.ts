@@ -1,4 +1,4 @@
-export type DataStatus = "live" | "mock" | "estimated" | "stale" | "unavailable";
+export type DataStatus = "live" | "stale" | "unavailable";
 
 export interface NormalizedPoint {
   timestamp: string;

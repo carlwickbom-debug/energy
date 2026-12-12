@@ -9,16 +9,29 @@ export type { FetchImplementation };
 export class OpenMeteoProvider {
   constructor(private readonly fetchImpl: FetchImplementation = fetch) {}
 
-  async getForecast(location: string, latitude: number, longitude: number, signal?: AbortSignal, country = "Sweden"): Promise<NormalizedPoint[]> {
+  async getForecast(
+    location: string,
+    latitude: number,
+    longitude: number,
+    signal?: AbortSignal,
+    country = "Sweden",
+    options?: { forecastDays?: number; pastDays?: number },
+  ): Promise<NormalizedPoint[]> {
     if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
       throw new Error("Invalid coordinates");
     }
+
+    const forecastDays = Math.min(16, Math.max(1, Math.round(options?.forecastDays ?? 3)));
+    const pastDays = Math.min(92, Math.max(0, Math.round(options?.pastDays ?? 0)));
 
     const url = new URL("https://api.open-meteo.com/v1/forecast");
     url.searchParams.set("latitude", String(latitude));
     url.searchParams.set("longitude", String(longitude));
     url.searchParams.set("hourly", "temperature_2m,wind_speed_10m,shortwave_radiation,precipitation,cloud_cover");
-    url.searchParams.set("forecast_days", "3");
+    url.searchParams.set("forecast_days", String(forecastDays));
+    if (pastDays > 0) {
+      url.searchParams.set("past_days", String(pastDays));
+    }
     url.searchParams.set("timezone", "Europe/Stockholm");
 
     assertAllowedHttpsUrl(url.toString(), "api.open-meteo.com", "/v1/forecast");

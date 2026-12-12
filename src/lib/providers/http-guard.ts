@@ -58,15 +58,29 @@ export async function fetchWithGuards(
 
   try {
     let response: Response;
-    try {
-      response = await fetchImpl(url, {
-        signal: combinedSignal,
-        headers: { Accept: "application/json" },
-        redirect: "error",
-        cache: "no-store",
-      });
-    } catch {
-      throw new Error(`${providerLabel} request failed`);
+    const executeFetch = async () => {
+      try {
+        return await fetchImpl(url, {
+          signal: combinedSignal,
+          headers: {
+            Accept: "application/json",
+            "User-Agent": "NordicBalticEnergyIntelligence/1.0",
+          },
+          redirect: "error",
+          cache: "no-store",
+        });
+      } catch {
+        throw new Error(`${providerLabel} request failed`);
+      }
+    };
+
+    response = await executeFetch();
+
+    if ((response.status === 429 || response.status === 502 || response.status === 503) && !combinedSignal.aborted) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 350));
+      if (!combinedSignal.aborted) {
+        response = await executeFetch();
+      }
     }
 
     if (!response.ok) {

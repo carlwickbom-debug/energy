@@ -8,6 +8,8 @@ import {
 import { requireFirebaseAuth } from "@/lib/auth";
 import { isSupportedCountry } from "@/lib/providers/coverage";
 
+export const dynamic = "force-dynamic";
+
 const SUPPORTED_ZONES = new Set(["SE1", "SE2", "SE3", "SE4"]);
 const SUPPORTED_LOCATIONS = new Set([
   "Stockholm",

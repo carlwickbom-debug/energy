@@ -1,0 +1,148 @@
+import { NextResponse } from "next/server";
+import type { SystemIncident } from "@/lib/incidents";
+import {
+  buildIncidentImpactSummary,
+  buildIncidentTimeline,
+  describeIncidentAreaImpact,
+  doesIncidentMatchCountry,
+  getIncidentGeoAnchor,
+  getIncidentTimingStatus,
+  type AreaTelemetryContext,
+} from "@/lib/incidents-analytics";
+import { isSupportedCountry } from "@/lib/providers/coverage";
+import {
+  fetchEnergyChartsInstalled,
+  fetchNordPoolUmmIncidents,
+  fetchStatnettOverviewWithFallback,
+} from "@/lib/providers/nordic-live";
+import { resolveTimeWindow } from "@/lib/time-granularity";
+
+export const dynamic = "force-dynamic";
+
+const EC_COUNTRY_CODE: Record<string, "se" | "no" | "dk" | "fi" | "ee" | "lv" | "lt"> = {
+  Sweden: "se",
+  Norway: "no",
+  Denmark: "dk",
+  Finland: "fi",
+  Estonia: "ee",
+  Latvia: "lv",
+  Lithuania: "lt",
+};
+
+const ALL_EC_CODES: Array<"se" | "no" | "dk" | "fi" | "ee" | "lv" | "lt"> = [
+  "se",
+  "no",
+  "dk",
+  "fi",
+  "ee",
+  "lv",
+  "lt",
+];
+
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const country = url.searchParams.get("country") || "Nordic & Baltic";
+  if (!isSupportedCountry(country)) {
+    return NextResponse.json({ status: "invalid", dataStatus: "unavailable" }, { status: 400 });
+  }
+
+  const win = resolveTimeWindow({
+    range: url.searchParams.get("range"),
+    granularity: url.searchParams.get("granularity"),
+    startDate: url.searchParams.get("startDate"),
+    endDate: url.searchParams.get("endDate"),
+  });
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+
+  try {
+    const targetCodes = country === "Nordic & Baltic" ? ALL_EC_CODES : [EC_COUNTRY_CODE[country] ?? "se"];
+
+    const installedPromise = Promise.all(
+      targetCodes.map((code) => fetchEnergyChartsInstalled(code, fetch, controller.signal).catch(() => null)),
+    );
+    const boundedInstalled = Promise.race([
+      installedPromise,
+      new Promise<Array<null>>((resolve) => setTimeout(() => resolve([]), 3_500)),
+    ]);
+
+    const [allIncidents, statnett, installedResults] = await Promise.all([
+      fetchNordPoolUmmIncidents(fetch, controller.signal),
+      fetchStatnettOverviewWithFallback(fetch, controller.signal).catch(() => null),
+      boundedInstalled,
+    ]);
+
+    const snapshot = statnett
+      ? statnett.countries[country] ?? statnett.countries["Nordic & Baltic"]
+      : null;
+
+    const installedCapacityMw = installedResults.reduce((sum, item) => sum + (item?.totalMw ?? 0), 0);
+
+    const areaContext: AreaTelemetryContext = {
+      country,
+      liveGenerationMw: Math.round(snapshot?.generationMw ?? 0),
+      liveConsumptionMw: Math.round(snapshot?.consumptionMw ?? 0),
+      netExchangeMw: Math.round(snapshot?.netExchangeMw ?? 0),
+      installedCapacityMw: Math.round(installedCapacityMw),
+    };
+
+    const filtered: SystemIncident[] = allIncidents.filter((inc) => {
+      if (!doesIncidentMatchCountry(inc, country)) return false;
+      if (win.range === "Custom" && inc.startIso && inc.stopIso) {
+        const s = Date.parse(inc.startIso);
+        const e = Date.parse(inc.stopIso);
+        if (!Number.isNaN(s) && !Number.isNaN(e)) {
+          return s <= win.endMs && e >= win.startMs;
+        }
+      }
+      return true;
+    });
+
+    const nowMs = Date.now();
+    const summary = buildIncidentImpactSummary(filtered, areaContext, nowMs);
+    const timeline = buildIncidentTimeline(filtered, win, areaContext.liveGenerationMw);
+
+    const enrichedIncidents = filtered.map((incident) => ({
+      ...incident,
+      geo: getIncidentGeoAnchor(incident),
+      timing: getIncidentTimingStatus(incident, nowMs),
+      areaImpact: describeIncidentAreaImpact(incident, areaContext, nowMs),
+    }));
+
+    return NextResponse.json(
+      {
+        status: "ok",
+        dataStatus: "live",
+        source: "Nord Pool REMIT UMM, Statnett & Energy-Charts",
+        sourceUrl: "https://ummapi.nordpoolgroup.com/",
+        measuredAt: statnett?.measuredAt ?? new Date(nowMs).toISOString(),
+        country,
+        window: {
+          range: win.range,
+          granularity: win.bucketResolution,
+          startDate: win.startDate,
+          endDate: win.endDate,
+          spanDays: win.spanDays,
+        },
+        areaContext,
+        summary,
+        timeline,
+        incidents: enrichedIncidents,
+      },
+      { headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" } },
+    );
+  } catch (error) {
+    return NextResponse.json(
+      {
+        status: "unavailable",
+        dataStatus: "unavailable",
+        source: "Nord Pool REMIT UMM",
+        reason: error instanceof Error ? error.message : "Live REMIT UMM feed unavailable",
+      },
+      { status: 503 },
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
