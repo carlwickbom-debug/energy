@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
+import {
+  buildYAxisTicks,
+  computeCurveBounds,
+  formatPowerAxisTick,
+} from "@/lib/chart-axis";
 import {
   aggregateNumericSeries,
   buildSvgCurvePath,
@@ -42,14 +47,21 @@ type ConsumptionWidgetId =
 
 function buildLoadSvg(points: Array<{ label: string; value: number }>) {
   if (points.length === 0) {
-    return { path: "", ticks: ["Syncing", "live", "series"] };
+    return { path: "", ticks: ["Syncing", "live", "series"], minVal: 0, maxVal: 100 };
   }
+  const vals = points.map((p) => p.value);
+  const bounds = computeCurveBounds(vals);
   return {
-    path: buildSvgCurvePath(
-      points.map((p) => p.value),
-      { width: 800, height: 188, padY: 38 },
-    ),
+    path: buildSvgCurvePath(vals, {
+      width: 800,
+      height: 188,
+      padY: 38,
+      min: bounds.min,
+      max: bounds.max,
+    }),
     ticks: pickAxisTicks(points.map((p) => p.label), 5),
+    minVal: bounds.min,
+    maxVal: bounds.max,
   };
 }
 
@@ -71,6 +83,7 @@ export function ConsumptionDemand() {
   const [sourceLabel, setSourceLabel] = useState<string>("Statnett & Energy-Charts");
   const [feedState, setFeedState] = useState<"loading" | "live" | "unavailable">("loading");
   const [liveReason, setLiveReason] = useState<string | null>(null);
+  const [unit, setUnit] = useState<"MW" | "GW">("MW");
   const [selectedWidget, setSelectedWidget] = useState<ConsumptionWidgetId | null>(null);
 
   useEffect(() => {
@@ -168,6 +181,13 @@ export function ConsumptionDemand() {
   }, [bucketResolution, livePoints, spanDays]);
 
   const chart = useMemo(() => buildLoadSvg(stats?.bucketed ?? []), [stats]);
+  const yTicks = useMemo(() => {
+    if (!stats || stats.bucketed.length === 0) return ["—", "—", "—", "—"];
+    const span = Math.max(1, chart.maxVal - chart.minVal);
+    return buildYAxisTicks(chart.minVal, chart.maxVal, 4, (val) =>
+      formatPowerAxisTick(val, unit, span),
+    );
+  }, [chart.maxVal, chart.minVal, stats, unit]);
   const resolutionLabel = `${granularity.charAt(0).toUpperCase()}${granularity.slice(1)} · ${startDate} to ${endDate}`;
   const isLive = feedState === "live" && Boolean(stats);
 
@@ -293,13 +313,32 @@ export function ConsumptionDemand() {
 
       <section className="analytical-grid">
         <article className="analytical-panel wide">
-          <header><div><p>LOAD CURVE · {granularity.toUpperCase()}</p><h2>Consumption profile</h2></div></header>
-          <div className="analytical-chart">
-            <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`Consumption ${granularity} load curve`}>
-              {chart.path && <path d={chart.path} fill="none" stroke="#78d6a3" strokeWidth="4" />}
-            </svg>
-            <div className="analytical-axis">
-              {chart.ticks.map((tick, index) => <span key={`${tick}-${index}`}>{tick}</span>)}
+          <header>
+            <div><p>LOAD CURVE · {granularity.toUpperCase()}</p><h2>Consumption profile</h2></div>
+            <button
+              type="button"
+              aria-label="Chart unit"
+              onClick={() => setUnit((u) => (u === "MW" ? "GW" : "MW"))}
+            >
+              {unit} <ChevronDown size={14} />
+            </button>
+          </header>
+          <div className="analytical-chart-frame">
+            <div className="chart-y-axis tabular-nums" aria-label={`Demand axis (${unit})`}>
+              <span className="chart-axis-title">Demand ({unit})</span>
+              <div className="chart-axis-ticks">
+                {yTicks.map((tick, idx) => (
+                  <span key={`${tick}-${idx}`}>{tick}</span>
+                ))}
+              </div>
+            </div>
+            <div className="analytical-chart">
+              <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`Consumption ${granularity} load curve`}>
+                {chart.path && <path d={chart.path} fill="none" stroke="#78d6a3" strokeWidth="4" />}
+              </svg>
+              <div className="analytical-axis">
+                {chart.ticks.map((tick, index) => <span key={`${tick}-${index}`}>{tick}</span>)}
+              </div>
             </div>
           </div>
         </article>

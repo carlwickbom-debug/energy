@@ -6,6 +6,7 @@ import {
   fetchStatnettOverviewWithFallback,
 } from "@/lib/providers/nordic-live";
 import { OpenMeteoProvider } from "@/lib/providers/open-meteo";
+import { computeCurveBounds } from "@/lib/chart-axis";
 import {
   aggregateNumericSeries,
   anchorWindowToSeries,
@@ -91,6 +92,9 @@ export async function GET(request: Request) {
     let ticks: string[] = [];
     let trendSubtitle = "RESERVOIRS · NVE SERIES";
     let trendTitle = "Reservoir fill trend";
+    let unitLabel: "%" | "MW" = "%";
+    let minValue = 0;
+    let maxValue = 100;
 
     if (useReservoirCurve && nve.history.length > 0) {
       const nvePoints = nve.history.map((h) => ({
@@ -113,6 +117,9 @@ export async function GET(request: Request) {
 
       if (series.length > 0) {
         reservoirFillPct = Number(series[series.length - 1].value.toFixed(1));
+        unitLabel = "%";
+        minValue = 0;
+        maxValue = 100;
         trendPath = buildSvgCurvePath(
           series.map((s) => s.value),
           { width: 800, height: 190, padY: 40, min: 0, max: 100 },
@@ -155,7 +162,17 @@ export async function GET(request: Request) {
         if (win.bucketResolution === "daily" || win.spanDays > 2) {
           hydroOutputMw = Math.round(vals.reduce((s, v) => s + v, 0) / vals.length);
         }
-        trendPath = buildSvgCurvePath(vals, { width: 800, height: 190, padY: 36 });
+        const yBounds = computeCurveBounds(vals, { floorZero: true });
+        unitLabel = "MW";
+        minValue = yBounds.min;
+        maxValue = yBounds.max;
+        trendPath = buildSvgCurvePath(vals, {
+          width: 800,
+          height: 190,
+          padY: 36,
+          min: yBounds.min,
+          max: yBounds.max,
+        });
         ticks = pickAxisTicks(bucketed.map((b) => b.label), 5);
         trendSubtitle = `HYDRO DISPATCH · ${win.bucketResolution.toUpperCase()} (${win.range})`;
         trendTitle = `Hydro generation output (${country === "Nordic & Baltic" ? "NO" : country}, MW)`;
@@ -165,6 +182,9 @@ export async function GET(request: Request) {
     // Final fallback to NVE series if hydro dispatch curve was unavailable (e.g. Denmark / Estonia)
     if (!trendPath && nve.history.length > 0) {
       const nvePoints = nve.history.slice(-12);
+      unitLabel = "%";
+      minValue = 0;
+      maxValue = 100;
       trendPath = buildSvgCurvePath(
         nvePoints.map((h) => h.fillPct),
         { width: 800, height: 190, padY: 40, min: 0, max: 100 },
@@ -186,6 +206,9 @@ export async function GET(request: Request) {
         granularity: win.bucketResolution,
         trendSubtitle,
         trendTitle,
+        unitLabel,
+        minValue: Math.round(minValue),
+        maxValue: Math.round(maxValue),
         kpis: {
           reservoirFillPct,
           storedGwh,

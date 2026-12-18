@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildGridSecurityDigest, getNoticeSignature } from "./grid-notices";
+import {
+  buildGridSecurityDigest,
+  buildSystemTelemetryIncidents,
+  getNoticeSignature,
+  mergeAndSortIncidents,
+} from "./grid-notices";
 import type { SystemIncident } from "./incidents";
 
 function makeIncident(overrides: Partial<SystemIncident>): SystemIncident {
@@ -167,5 +172,70 @@ describe("buildGridSecurityDigest", () => {
     expect(digest.notices[0].headline).toMatch(/^FI · 1,600 MW unavail\. · B3 ·/);
     expect(digest.notices[0].headline.length).toBeLessThanOrEqual(115);
     expect(digest.notices[0].headline.endsWith("…")).toBe(true);
+  });
+
+  it("ensures every top-banner notice exists in the merged priority-sorted incidents feed", () => {
+    const rawIncidents = [
+      makeIncident({ id: "s1-minor", severity: "S1", impactMw: 80 }),
+      makeIncident({ id: "s3-major", severity: "S3", level: "high", impactMw: 1350, area: "SE3" }),
+      makeIncident({
+        id: "s2-tx",
+        severity: "S2",
+        level: "moderate",
+        category: "Transmission Notice",
+        impactMw: 700,
+        corridorId: "NO2-GB",
+      }),
+    ];
+    const frequency = {
+      currentHz: 49.88,
+      minHz: 49.86,
+      maxHz: 49.95,
+      measuredAt: "2026-12-08T11:30:00.000Z",
+    };
+    const overview = {
+      measuredAt: "2026-12-08T11:30:00.000Z",
+      countries: {
+        "Nordic & Baltic": {
+          country: "Nordic & Baltic",
+          code: "TOTAL",
+          generationMw: 30000,
+          consumptionMw: 35000,
+          netExchangeMw: -5000,
+          mix: { Nuclear: 8000, Hydro: 14000, Wind: 4000, Thermal: 3000, Other: 1000 },
+        },
+      },
+    };
+
+    const digest = buildGridSecurityDigest({
+      incidents: rawIncidents,
+      frequency,
+      overview,
+      nowIso: "2026-12-08T11:30:05.000Z",
+    });
+
+    const systemIncidents = buildSystemTelemetryIncidents({
+      frequency,
+      overview,
+      nowIso: "2026-12-08T11:30:05.000Z",
+    });
+    expect(systemIncidents.map((i) => i.id)).toEqual([
+      "statnett-frequency-excursion",
+      "regional-import-tightness",
+    ]);
+
+    const merged = mergeAndSortIncidents({
+      incidents: rawIncidents,
+      frequency,
+      overview,
+      nowIso: "2026-12-08T11:30:05.000Z",
+      nowMs: Date.parse("2026-12-08T11:30:05.000Z"),
+    });
+
+    const mergedIds = new Set(merged.map((i) => i.id));
+    for (const notice of digest.notices) {
+      expect(mergedIds.has(notice.id)).toBe(true);
+      expect(notice.href).toBe(`/dashboards/incidents?highlight=${encodeURIComponent(notice.id)}`);
+    }
   });
 });

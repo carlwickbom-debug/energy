@@ -12,6 +12,7 @@ import {
   getZonePriceSourceMeta,
   type ZoneHourlyPricePoint,
 } from "@/lib/zone-prices";
+import { buildYAxisTicks, formatEurAxisTick } from "@/lib/chart-axis";
 
 interface ZoneApiResponse {
   status: string;
@@ -90,6 +91,13 @@ export function ZonePriceInspector({
   const geo = NORDIC_ZONE_GEO[zone];
   const sourceMeta = useMemo(() => getZonePriceSourceMeta(zone), [zone]);
   const chart = useMemo(() => buildZoneHourlyChart(hourlyState.series), [hourlyState.series]);
+  const priceYTicks = useMemo(() => {
+    const minEur = chart.axisMinEur ?? 0;
+    const maxEur = chart.axisMaxEur ?? 100;
+    return buildYAxisTicks(minEur, maxEur, 3, (val) =>
+      formatEurAxisTick(val, maxEur - minEur),
+    );
+  }, [chart.axisMaxEur, chart.axisMinEur]);
 
   const zoneIncidents = useMemo(
     () =>
@@ -238,36 +246,48 @@ export function ZonePriceInspector({
             <div className="zone-chart-state">24h hourly curve unavailable for {zone} right now.</div>
           ) : (
             <>
-              <svg
-                viewBox={`0 0 ${chart.width} ${chart.height}`}
-                role="img"
-                aria-label={`${zone} 24-hour spot price curve`}
-              >
-                <defs>
-                  <linearGradient id={`zonePriceGrad-${zone}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#74c69d" stopOpacity="0.34" />
-                    <stop offset="100%" stopColor="#74c69d" stopOpacity="0.03" />
-                  </linearGradient>
-                </defs>
-                {chart.areaPath && <path d={chart.areaPath} fill={`url(#zonePriceGrad-${zone})`} />}
-                {chart.linePath && (
-                  <path d={chart.linePath} fill="none" stroke="#74c69d" strokeWidth="2.2" />
-                )}
-                {currentDot && (
-                  <circle
-                    cx={currentDot.x}
-                    cy={currentDot.y}
-                    r="4"
-                    fill="#edf3f7"
-                    stroke="#35a7d7"
-                    strokeWidth="2"
-                  />
-                )}
-              </svg>
-              <div className="inspector-axis">
-                {axisTicks.map((tick, idx) => (
-                  <span key={`${tick}-${idx}`}>{tick}</span>
-                ))}
+              <div className="inspector-chart-stage">
+                <div className="inspector-y-axis tabular-nums" aria-label="Spot price Y-axis in EUR per MWh">
+                  <span className="chart-axis-title">Spot (€/MWh)</span>
+                  <div className="chart-axis-ticks">
+                    {priceYTicks.map((tick, idx) => (
+                      <span key={`${tick}-${idx}`}>{tick}</span>
+                    ))}
+                  </div>
+                </div>
+                <div className="inspector-plot-col">
+                  <svg
+                    viewBox={`0 0 ${chart.width} ${chart.height}`}
+                    role="img"
+                    aria-label={`${zone} 24-hour spot price curve`}
+                  >
+                    <defs>
+                      <linearGradient id={`zonePriceGrad-${zone}`} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#74c69d" stopOpacity="0.34" />
+                        <stop offset="100%" stopColor="#74c69d" stopOpacity="0.03" />
+                      </linearGradient>
+                    </defs>
+                    {chart.areaPath && <path d={chart.areaPath} fill={`url(#zonePriceGrad-${zone})`} />}
+                    {chart.linePath && (
+                      <path d={chart.linePath} fill="none" stroke="#74c69d" strokeWidth="2.2" />
+                    )}
+                    {currentDot && (
+                      <circle
+                        cx={currentDot.x}
+                        cy={currentDot.y}
+                        r="4"
+                        fill="#edf3f7"
+                        stroke="#35a7d7"
+                        strokeWidth="2"
+                      />
+                    )}
+                  </svg>
+                  <div className="inspector-axis">
+                    {axisTicks.map((tick, idx) => (
+                      <span key={`${tick}-${idx}`}>{tick}</span>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div className="inspector-chart-legend">
                 <span><i className="zone-curve" /> Hourly EUR/MWh</span>

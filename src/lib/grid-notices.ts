@@ -1,4 +1,5 @@
 import type { SystemIncident } from "./incidents";
+import { sortIncidentsByPriority } from "./incidents-analytics";
 import type { StatnettFrequencySnapshot, StatnettOverviewSnapshot } from "./providers/nordic-live";
 
 export type NoticeUrgency = "critical" | "urgent" | "advisory";
@@ -73,6 +74,109 @@ function mapIncidentHeadline(incident: SystemIncident): string {
   return `${incident.area} · ${impactLabel} · ${truncateText(incident.title, 78)}`;
 }
 
+export function buildSystemTelemetryIncidents(input: {
+  frequency?: StatnettFrequencySnapshot | null;
+  overview?: StatnettOverviewSnapshot | null;
+  nowIso?: string;
+}): SystemIncident[] {
+  const updatedAt = input.nowIso ?? new Date().toISOString();
+  const telemetryIncidents: SystemIncident[] = [];
+
+  if (input.frequency && Number.isFinite(input.frequency.currentHz)) {
+    const devHz = input.frequency.currentHz - 50;
+    const absDevMHz = Math.round(Math.abs(devHz) * 1000);
+    if (absDevMHz >= 50) {
+      const isCritical = absDevMHz >= 100;
+      const sign = devHz >= 0 ? "+" : "-";
+      const startedAt = input.frequency.measuredAt.slice(5, 16).replace("T", " ") + " UTC";
+      telemetryIncidents.push({
+        id: "statnett-frequency-excursion",
+        severity: isCritical ? "S3" : "S2",
+        level: isCritical ? "high" : "moderate",
+        category: "Frequency Excursion",
+        title: `Nordic Sync Frequency Excursion (${input.frequency.currentHz.toFixed(3)} Hz · ${sign}${absDevMHz} mHz)`,
+        detail: `Nordic Sync · ${absDevMHz} mHz outside ±50 mHz nominal band`,
+        area: "Nordic Sync",
+        country: "Nordic & Baltic",
+        impactMw: 0,
+        unavailabilityType: "Forced",
+        affectedAsset: "Nordic Synchronous Grid (50.000 Hz)",
+        status: "Active · Live Telemetry",
+        tso: "Statnett Frequency",
+        startedAt,
+        expectedResolution: "Live monitoring",
+        startIso: input.frequency.measuredAt,
+        age: "Live",
+        reason: `Synchronous grid frequency deviated ${sign}${absDevMHz} mHz from 50.000 Hz`,
+        summary: `Measured synchronous system frequency deviated to ${input.frequency.currentHz.toFixed(3)} Hz (window ${input.frequency.minHz.toFixed(3)}–${input.frequency.maxHz.toFixed(3)} Hz), exceeding the ±50 mHz operational band.`,
+      });
+    }
+  }
+
+  const regionalSnapshot = input.overview?.countries?.["Nordic & Baltic"];
+  if (
+    regionalSnapshot &&
+    regionalSnapshot.consumptionMw > 0 &&
+    regionalSnapshot.generationMw > 0
+  ) {
+    const netDeficitMw = Math.round(regionalSnapshot.consumptionMw - regionalSnapshot.generationMw);
+    const deficitPct = (netDeficitMw / regionalSnapshot.consumptionMw) * 100;
+    if (netDeficitMw >= 3000 && deficitPct >= 10) {
+      const isCritical = deficitPct >= 18;
+      const measuredAt = input.overview?.measuredAt ?? updatedAt;
+      telemetryIncidents.push({
+        id: "regional-import-tightness",
+        severity: isCritical ? "S3" : "S2",
+        level: isCritical ? "high" : "moderate",
+        category: "System Adequacy",
+        title: `Regional Net Import Deficit (${formatMw(netDeficitMw)} · ${deficitPct.toFixed(1)}% of load)`,
+        detail: `Nordic & Baltic · ${formatMw(netDeficitMw)} net cross-border import reliance`,
+        area: "Nordic & Baltic",
+        country: "Nordic & Baltic",
+        impactMw: netDeficitMw,
+        installedMw: Math.round(regionalSnapshot.consumptionMw),
+        availableMw: Math.round(regionalSnapshot.generationMw),
+        unavailabilityType: "Forced",
+        affectedAsset: "Nordic & Baltic Supply-Demand Balance",
+        status: "Active · Live Telemetry",
+        tso: "Statnett Driftsdata",
+        startedAt: measuredAt.slice(5, 16).replace("T", " ") + " UTC",
+        expectedResolution: "Live balance",
+        startIso: measuredAt,
+        age: "Live",
+        reason: `Consumption exceeds internal generation by ${deficitPct.toFixed(1)}%`,
+        summary: `Regional consumption (${formatMw(regionalSnapshot.consumptionMw)}) exceeds internal generation (${formatMw(regionalSnapshot.generationMw)}), requiring ${formatMw(netDeficitMw)} net cross-border imports.`,
+      });
+    }
+  }
+
+  return telemetryIncidents;
+}
+
+export function mergeAndSortIncidents(input: {
+  incidents: readonly SystemIncident[];
+  frequency?: StatnettFrequencySnapshot | null;
+  overview?: StatnettOverviewSnapshot | null;
+  nowIso?: string;
+  nowMs?: number;
+}): SystemIncident[] {
+  const telemetry = buildSystemTelemetryIncidents({
+    frequency: input.frequency,
+    overview: input.overview,
+    nowIso: input.nowIso,
+  });
+  const byId = new Map<string, SystemIncident>();
+  for (const item of telemetry) {
+    byId.set(item.id, item);
+  }
+  for (const item of input.incidents) {
+    if (!byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  return sortIncidentsByPriority(Array.from(byId.values()), input.nowMs);
+}
+
 export function buildGridSecurityDigest(input: {
   incidents: SystemIncident[];
   frequency?: StatnettFrequencySnapshot | null;
@@ -105,7 +209,7 @@ export function buildGridSecurityDigest(input: {
         startedAt: input.frequency.measuredAt.slice(5, 16).replace("T", " ") + " UTC",
         expectedResolution: "Live monitoring",
         age: "Live",
-        href: "/dashboards/risk",
+        href: "/dashboards/incidents?highlight=statnett-frequency-excursion",
       });
     }
   }
@@ -134,7 +238,7 @@ export function buildGridSecurityDigest(input: {
         startedAt: (input.overview?.measuredAt ?? updatedAt).slice(5, 16).replace("T", " ") + " UTC",
         expectedResolution: "Live balance",
         age: "Live",
-        href: "/dashboards/risk",
+        href: "/dashboards/incidents?highlight=regional-import-tightness",
       });
     }
   }
@@ -156,7 +260,7 @@ export function buildGridSecurityDigest(input: {
       startedAt: incident.startedAt,
       expectedResolution: incident.expectedResolution,
       age: incident.age,
-      href: "/dashboards/incidents",
+      href: `/dashboards/incidents?highlight=${encodeURIComponent(incident.id)}`,
       corridorId: incident.corridorId,
     });
   }

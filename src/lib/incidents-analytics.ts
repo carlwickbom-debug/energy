@@ -157,7 +157,79 @@ export interface IncidentImpactSummary {
 }
 
 export function isIncidentProduction(incident: SystemIncident): boolean {
-  return incident.category !== "Transmission Notice";
+  return (
+    incident.category !== "Transmission Notice" &&
+    incident.category !== "Frequency Excursion" &&
+    incident.category !== "System Adequacy"
+  );
+}
+
+const SEVERITY_PRIORITY: Record<SystemIncident["severity"], number> = {
+  S3: 3,
+  S2: 2,
+  S1: 1,
+};
+
+const UNAVAIL_PRIORITY: Record<NonNullable<SystemIncident["unavailabilityType"]>, number> = {
+  Forced: 2,
+  Planned: 1,
+  Unknown: 0,
+};
+
+export function getIncidentDisruptedMw(incident: SystemIncident): number {
+  if (
+    incident.status === "Active · Scheduled" &&
+    incident.detail.includes("capacity monitored")
+  ) {
+    return 0;
+  }
+  return Math.max(0, Number.isFinite(incident.impactMw) ? incident.impactMw : 0);
+}
+
+export function sortIncidentsByPriority(
+  incidents: readonly SystemIncident[],
+  nowMs = Date.now(),
+): SystemIncident[] {
+  return [...incidents].sort((a, b) => {
+    const aDisrupted = getIncidentDisruptedMw(a);
+    const bDisrupted = getIncidentDisruptedMw(b);
+    const aIsSystemAlert =
+      a.category === "Frequency Excursion" || a.category === "System Adequacy";
+    const bIsSystemAlert =
+      b.category === "Frequency Excursion" || b.category === "System Adequacy";
+    const aHasAlert = aDisrupted > 0 || aIsSystemAlert;
+    const bHasAlert = bDisrupted > 0 || bIsSystemAlert;
+
+    if (aHasAlert !== bHasAlert) return aHasAlert ? -1 : 1;
+
+    if (aIsSystemAlert !== bIsSystemAlert) {
+      return aIsSystemAlert ? -1 : 1;
+    }
+    if (aIsSystemAlert && bIsSystemAlert) {
+      const sysSevDiff = SEVERITY_PRIORITY[b.severity] - SEVERITY_PRIORITY[a.severity];
+      if (sysSevDiff !== 0) return sysSevDiff;
+      const aIsFreq = a.category === "Frequency Excursion";
+      const bIsFreq = b.category === "Frequency Excursion";
+      if (aIsFreq !== bIsFreq) return aIsFreq ? -1 : 1;
+    }
+
+    if (bDisrupted !== aDisrupted) return bDisrupted - aDisrupted;
+
+    const sevDiff = SEVERITY_PRIORITY[b.severity] - SEVERITY_PRIORITY[a.severity];
+    if (sevDiff !== 0) return sevDiff;
+
+    const aOngoing = getIncidentTimingStatus(a, nowMs).isOngoing ? 1 : 0;
+    const bOngoing = getIncidentTimingStatus(b, nowMs).isOngoing ? 1 : 0;
+    if (bOngoing !== aOngoing) return bOngoing - aOngoing;
+
+    const aUnavail = UNAVAIL_PRIORITY[a.unavailabilityType ?? "Unknown"];
+    const bUnavail = UNAVAIL_PRIORITY[b.unavailabilityType ?? "Unknown"];
+    if (bUnavail !== aUnavail) return bUnavail - aUnavail;
+
+    if (b.impactMw !== a.impactMw) return b.impactMw - a.impactMw;
+
+    return a.title.localeCompare(b.title);
+  });
 }
 
 export function isIncidentActiveAt(incident: SystemIncident, tMs: number): boolean {

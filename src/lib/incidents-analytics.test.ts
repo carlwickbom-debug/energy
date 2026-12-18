@@ -3,7 +3,10 @@ import {
   buildIncidentImpactSummary,
   buildIncidentTimeline,
   describeIncidentAreaImpact,
+  getIncidentDisruptedMw,
   getIncidentGeoAnchor,
+  isIncidentProduction,
+  sortIncidentsByPriority,
 } from "./incidents-analytics";
 import { resolveTimeWindow } from "./time-granularity";
 import type { SystemIncident } from "./incidents";
@@ -146,5 +149,58 @@ describe("incidents-analytics", () => {
     );
     expect(distImpact.scopeLabel).toBe("Distribution & Transmission Constraint");
     expect(distImpact.distributionEffect).toContain("NO1 → SE3");
+  });
+
+  it("classifies system notices vs generation and sorts incidents by disrupted capacity per segment", () => {
+    const base = makeSampleIncidents();
+    const nowMs = Date.parse("2026-12-11T12:00:00.000Z");
+    const extra: SystemIncident[] = [
+      {
+        ...base[0],
+        id: "umm-gen-small",
+        severity: "S3",
+        impactMw: 150,
+        title: "Small CHP · Boiler check",
+        unavailabilityType: "Planned",
+      },
+      {
+        ...base[1],
+        id: "umm-tx-big",
+        severity: "S2",
+        impactMw: 1400,
+        title: "SE3 → DK1 · Major HVDC derate",
+      },
+      {
+        ...base[1],
+        id: "statnett-frequency-excursion",
+        severity: "S3",
+        level: "high",
+        category: "Frequency Excursion",
+        impactMw: 0,
+        title: "Grid frequency 49.89 Hz",
+      },
+    ];
+
+    const all = [...extra, ...base];
+    expect(isIncidentProduction(base[0])).toBe(true);
+    expect(isIncidentProduction(base[1])).toBe(false);
+    expect(isIncidentProduction(extra[2])).toBe(false);
+    expect(getIncidentDisruptedMw(base[1])).toBe(500);
+
+    const sortedAll = sortIncidentsByPriority(all, nowMs);
+    // Frequency excursion should lead ongoing alerts, followed by highest MW impact per segment
+    expect(sortedAll[0].id).toBe("statnett-frequency-excursion");
+    expect(sortedAll[1].id).toBe("umm-tx-big");
+    expect(sortedAll[2].id).toBe("umm-gen-1");
+
+    const productionOnly = sortIncidentsByPriority(all.filter(isIncidentProduction), nowMs);
+    expect(productionOnly.map((i) => i.id)).toEqual(["umm-gen-1", "umm-gen-small"]);
+
+    const distributionOnly = sortIncidentsByPriority(all.filter((i) => !isIncidentProduction(i)), nowMs);
+    expect(distributionOnly.map((i) => i.id)).toEqual([
+      "statnett-frequency-excursion",
+      "umm-tx-big",
+      "umm-trans-1",
+    ]);
   });
 });

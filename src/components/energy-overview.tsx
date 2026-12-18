@@ -6,6 +6,7 @@ import { geoMercator, geoPath } from "d3-geo";
 import { feature } from "topojson-client";
 import worldTopology from "@/lib/nordic-topology.json";
 import { useOptionalAuth } from "@/components/auth-provider";
+import { buildYAxisTicks, formatPowerAxisTick } from "@/lib/chart-axis";
 import { InterconnectorInspector } from "@/components/interconnector-inspector";
 import { ZonePriceInspector } from "@/components/zone-price-inspector";
 import { isGreatBritainPolygon, isMainlandDenmarkPolygon, isMainlandNorwayPolygon } from "@/lib/geography";
@@ -81,6 +82,8 @@ interface SystemPayload {
     generationPath: string;
     consumptionPath: string;
     ticks: string[];
+    minMw?: number;
+    maxMw?: number;
   };
   se3SpotEur: number | null;
   zonePrices?: Record<string, number>;
@@ -101,6 +104,7 @@ export function EnergyOverview() {
   const [hoveredZone, setHoveredZone] = useState<string | null>(null);
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [activeOverviewWidget, setActiveOverviewWidget] = useState<string | null>(null);
+  const [selectedMixSource, setSelectedMixSource] = useState<string | null>(null);
   const [mapZoom, setMapZoom] = useState<number>(1);
   const [mapFocus, setMapFocus] = useState<[number, number] | null>(null);
   const [systemData, setSystemData] = useState<SystemPayload | null>(null);
@@ -502,6 +506,75 @@ export function EnergyOverview() {
   const mixList = systemData?.mix ?? [];
   const curve = systemData?.curve;
   const liveSpotEur = systemData?.se3SpotEur ?? null;
+
+  const overviewYAxisTicks = useMemo(() => {
+    if (
+      typeof curve?.minMw === "number" &&
+      typeof curve?.maxMw === "number" &&
+      Number.isFinite(curve.minMw) &&
+      Number.isFinite(curve.maxMw)
+    ) {
+      const spanMw = Math.max(1, curve.maxMw - curve.minMw);
+      return buildYAxisTicks(curve.minMw, curve.maxMw, 4, (val) =>
+        formatPowerAxisTick(val, unit, spanMw),
+      );
+    }
+    return ["—", "—", "—", "—"];
+  }, [curve?.maxMw, curve?.minMw, unit]);
+
+  const selectedMixItem = useMemo(() => {
+    if (mixList.length === 0) return null;
+    if (selectedMixSource) {
+      return mixList.find((item) => item.label === selectedMixSource) ?? mixList[0];
+    }
+    return null;
+  }, [mixList, selectedMixSource]);
+
+  const selectedMixDetail = useMemo(() => {
+    if (!selectedMixItem) return null;
+    const labelLower = selectedMixItem.label.toLowerCase();
+    const matchedIncidents = (systemData?.incidents ?? []).filter((inc) => {
+      if (selected !== "Nordic & Baltic" && inc.country !== selected) return false;
+      const fuel = (inc.fuelType ?? "").toLowerCase();
+      const title = inc.title.toLowerCase();
+      if (labelLower === "thermal") {
+        return (
+          fuel.includes("thermal") ||
+          fuel.includes("gas") ||
+          fuel.includes("coal") ||
+          fuel.includes("oil") ||
+          fuel.includes("biomass") ||
+          fuel.includes("chp")
+        );
+      }
+      if (labelLower === "other") {
+        return fuel.includes("other") || fuel.includes("storage") || fuel.includes("solar");
+      }
+      return fuel.includes(labelLower) || title.includes(labelLower);
+    });
+    const unavailableMw = matchedIncidents.reduce((sum, inc) => sum + inc.impactMw, 0);
+    const descriptions: Record<string, string> = {
+      Hydro:
+        "Dispatchable reservoir and run-of-river hydro fleet providing primary balancing and flexibility across Norway, Sweden, Finland, and Latvia.",
+      Wind:
+        "Onshore and offshore wind generation concentrated across Denmark, Sweden, Finland, Norway, and the Baltic states; driven by surface wind forecasts.",
+      Nuclear:
+        "Zero-carbon baseload thermal nuclear units operating across SE3 (Forsmark, Ringhals, Oskarshamn) and Finland (Olkiluoto, Loviisa).",
+      Thermal:
+        "Combined heat and power (CHP), biomass, waste-to-energy, and condensing reserve capacity stabilizing peak winter and evening demand.",
+      Solar:
+        "Utility-scale and distributed photovoltaic generation ramping across midday hours, primarily in Denmark, southern Sweden, and the Baltics.",
+      Other:
+        "Industrial autoproducers, energy storage, and miscellaneous synchronous grid generation.",
+    };
+    return {
+      item: selectedMixItem,
+      description: descriptions[selectedMixItem.label] ?? "Live Nordic & Baltic telemetry fuel contribution.",
+      outageCount: matchedIncidents.length,
+      unavailableMw,
+      topOutage: matchedIncidents[0] ?? null,
+    };
+  }, [selected, selectedMixItem, systemData?.incidents]);
 
   return (
     <div className="overview-content">
@@ -977,7 +1050,14 @@ export function EnergyOverview() {
           <article className="panel generation-panel">
             <header className="panel-header"><div><p>PRODUCTION MIX</p><h2>Generation & consumption · {timeRange}</h2></div><button onClick={() => setUnit((current) => current === "MW" ? "GW" : "MW")}>{unit} <ChevronDown size={14} /></button></header>
             <div className="chart-wrap">
-              <div className="y-label">MW live</div>
+              <div className="y-axis-col tabular-nums" aria-label={`Power axis in ${unit}`}>
+                <span className="chart-axis-title">Power ({unit})</span>
+                <div className="chart-axis-ticks">
+                  {overviewYAxisTicks.map((tick, idx) => (
+                    <span key={`${tick}-${idx}`}>{tick}</span>
+                  ))}
+                </div>
+              </div>
               <div className="line-chart">
                 <div className="grid-lines"><i /><i /><i /><i /></div>
                 <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label="Generation and consumption trend">
@@ -995,7 +1075,10 @@ export function EnergyOverview() {
           </article>
 
           <article className="panel mix-panel">
-            <header className="panel-header"><div><p>GENERATION</p><h2>Source mix</h2></div></header>
+            <header className="panel-header">
+              <div><p>GENERATION</p><h2>Source mix</h2></div>
+              <Link href="/dashboards/generation">Production view</Link>
+            </header>
             <div className="mix-content">
               <button
                 type="button"
@@ -1007,23 +1090,87 @@ export function EnergyOverview() {
               </button>
               <div className="mix-list">
                 {mixList.length > 0
-                  ? mixList.map((item) => (
-                      <button
-                        key={item.label}
-                        type="button"
-                        className={`mix-item-btn${activeOverviewWidget === `mix:${item.label}` ? " is-selected" : ""}`}
-                        aria-pressed={activeOverviewWidget === `mix:${item.label}`}
-                        onClick={() =>
-                          setActiveOverviewWidget((c) => (c === `mix:${item.label}` ? null : `mix:${item.label}`))
-                        }
-                      >
-                        <span><i style={{ background: item.color }} />{item.label}</span>
-                        <strong>{item.value}%</strong>
-                      </button>
-                    ))
+                  ? mixList.map((item) => {
+                      const isSelected = selectedMixDetail?.item.label === item.label;
+                      return (
+                        <button
+                          key={item.label}
+                          type="button"
+                          className={`mix-item-btn${isSelected ? " is-selected" : ""}`}
+                          aria-pressed={isSelected}
+                          onClick={() =>
+                            setSelectedMixSource((curr) => (curr === item.label ? null : item.label))
+                          }
+                        >
+                          <span><i style={{ background: item.color }} />{item.label}</span>
+                          <strong>{item.value}% · {formatMw(item.mw, unit)}</strong>
+                        </button>
+                      );
+                    })
                   : <div className="text-xs text-[#8494a5]">{feedState === "unavailable" ? "Live mix unavailable" : "Syncing fuel mix…"}</div>}
               </div>
             </div>
+            {selectedMixDetail && (
+              <div
+                className="mix-detail-card tabular-nums"
+                role="region"
+                aria-label={`${selectedMixDetail.item.label} production details`}
+              >
+                <div className="mix-detail-head">
+                  <div className="mix-detail-title">
+                    <i style={{ background: selectedMixDetail.item.color }} />
+                    <strong>{selectedMixDetail.item.label} generation</strong>
+                    <span>{selectedMixDetail.item.value}% share · {formatMw(selectedMixDetail.item.mw, unit)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="inspector-close"
+                    aria-label={`Close ${selectedMixDetail.item.label} production details`}
+                    onClick={() => setSelectedMixSource(null)}
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+                <p className="mix-detail-desc">{selectedMixDetail.description}</p>
+                <div className="mix-detail-stats">
+                  <span>
+                    Active notices:{" "}
+                    <b>
+                      {selectedMixDetail.outageCount > 0
+                        ? `${selectedMixDetail.outageCount} (${formatMw(selectedMixDetail.unavailableMw, unit)} offline)`
+                        : "0 REMIT outages"}
+                    </b>
+                  </span>
+                  {selectedMixDetail.topOutage && (
+                    <span>Top unit notice: <b>{selectedMixDetail.topOutage.affectedAsset}</b></span>
+                  )}
+                </div>
+                <div className="mix-detail-links">
+                  <Link
+                    href={`/dashboards/generation?source=${encodeURIComponent(selectedMixDetail.item.label)}`}
+                    className="mix-detail-primary-link"
+                  >
+                    Inspect {selectedMixDetail.item.label} in Generation dashboard
+                    <ChevronRight size={13} aria-hidden="true" />
+                  </Link>
+                  {selectedMixDetail.item.label === "Hydro" && (
+                    <Link href="/dashboards/hydro" className="mix-detail-secondary-link">
+                      Hydro storage &amp; inflows
+                    </Link>
+                  )}
+                  {(selectedMixDetail.item.label === "Wind" || selectedMixDetail.item.label === "Solar") && (
+                    <Link href="/dashboards/weather" className="mix-detail-secondary-link">
+                      Weather resource forecast
+                    </Link>
+                  )}
+                  {selectedMixDetail.outageCount > 0 && (
+                    <Link href="/dashboards/incidents" className="mix-detail-secondary-link">
+                      REMIT outage log
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
           </article>
 
           <article className="panel incidents-panel">

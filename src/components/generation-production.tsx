@@ -2,7 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
+import {
+  buildYAxisTicks,
+  computeCurveBounds,
+  formatPowerAxisTick,
+} from "@/lib/chart-axis";
 import { calculateRenewableShare } from "@/lib/energy-kpis";
 import {
   aggregateGroupedSeries,
@@ -53,22 +58,44 @@ type GenerationWidgetId =
   | `fuel:${string}`
   | `telemetry:${string}`;
 
-function buildTrendSvg(points: Array<{ label: string; totalMw: number; renewableMw: number }>) {
+function buildTrendSvg(
+  points: Array<{ label: string; totalMw: number; renewableMw: number; fuelMw?: number | null }>,
+  hasFuelOverlay: boolean,
+) {
   if (points.length === 0) {
-    return { primaryPath: "", secondaryPath: "", ticks: ["Syncing", "live", "series"] };
+    return {
+      primaryPath: "",
+      secondaryPath: "",
+      fuelPath: "",
+      ticks: ["Syncing", "live", "series"],
+      minVal: 0,
+      maxVal: 100,
+    };
   }
-  const maxVal = Math.max(...points.map((p) => p.totalMw), 1);
-  const minVal = Math.min(...points.map((p) => p.renewableMw), 0);
+  const allVals = points.flatMap((p) =>
+    hasFuelOverlay && typeof p.fuelMw === "number"
+      ? [p.totalMw, p.renewableMw, p.fuelMw]
+      : [p.totalMw, p.renewableMw],
+  );
+  const bounds = computeCurveBounds(allVals, { floorZero: true });
   return {
     primaryPath: buildSvgCurvePath(
       points.map((p) => p.totalMw),
-      { width: 800, height: 190, padY: 34, min: minVal, max: maxVal },
+      { width: 800, height: 190, padY: 34, min: bounds.min, max: bounds.max },
     ),
     secondaryPath: buildSvgCurvePath(
       points.map((p) => p.renewableMw),
-      { width: 800, height: 190, padY: 34, min: minVal, max: maxVal },
+      { width: 800, height: 190, padY: 34, min: bounds.min, max: bounds.max },
     ),
+    fuelPath: hasFuelOverlay
+      ? buildSvgCurvePath(
+          points.map((p) => p.fuelMw ?? 0),
+          { width: 800, height: 190, padY: 34, min: bounds.min, max: bounds.max },
+        )
+      : "",
     ticks: pickAxisTicks(points.map((p) => p.label), 5),
+    minVal: bounds.min,
+    maxVal: bounds.max,
   };
 }
 
@@ -91,7 +118,20 @@ export function GenerationProduction() {
   const [sourceLabel, setSourceLabel] = useState<string>("Statnett & Energy-Charts");
   const [feedState, setFeedState] = useState<"loading" | "live" | "unavailable">("loading");
   const [liveReason, setLiveReason] = useState<string | null>(null);
+  const [unit, setUnit] = useState<"MW" | "GW">("MW");
   const [selectedWidget, setSelectedWidget] = useState<GenerationWidgetId | null>(null);
+
+  useEffect(() => {
+    const syncSourceFromUrl = () => {
+      const sourceParam = new URLSearchParams(window.location.search).get("source")?.trim();
+      if (sourceParam) {
+        setSelectedWidget(`fuel:${sourceParam}`);
+      }
+    };
+    syncSourceFromUrl();
+    window.addEventListener("popstate", syncSourceFromUrl);
+    return () => window.removeEventListener("popstate", syncSourceFromUrl);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -179,6 +219,7 @@ export function GenerationProduction() {
         label: bucket.label,
         totalMw: Math.round(bucket.total),
         renewableMw: Math.round(renewableMw),
+        groups: bucket.groups,
       };
     });
 
@@ -231,7 +272,38 @@ export function GenerationProduction() {
     };
   }, [bucketResolution, livePoints, spanDays]);
 
-  const chart = useMemo(() => buildTrendSvg(liveSummary?.series ?? []), [liveSummary]);
+  const selectedFuelItem = useMemo(() => {
+    if (!selectedWidget?.startsWith("fuel:") || !liveSummary) return null;
+    const requested = selectedWidget.slice(5).trim().toLowerCase();
+    return (
+      liveSummary.mix.find((m) => m.label.toLowerCase() === requested) ??
+      liveSummary.mix.find((m) => m.label.toLowerCase().includes(requested)) ??
+      null
+    );
+  }, [liveSummary, selectedWidget]);
+
+  const chartSeries = useMemo(() => {
+    if (!liveSummary) return [];
+    const targetLabel = selectedFuelItem?.label ?? null;
+    return liveSummary.series.map((pt) => ({
+      label: pt.label,
+      totalMw: pt.totalMw,
+      renewableMw: pt.renewableMw,
+      fuelMw: targetLabel ? Math.round(pt.groups[targetLabel] ?? 0) : null,
+    }));
+  }, [liveSummary, selectedFuelItem]);
+
+  const chart = useMemo(
+    () => buildTrendSvg(chartSeries, Boolean(selectedFuelItem)),
+    [chartSeries, selectedFuelItem],
+  );
+  const yTicks = useMemo(() => {
+    if (!liveSummary || chartSeries.length === 0) return ["—", "—", "—", "—"];
+    const span = Math.max(1, chart.maxVal - chart.minVal);
+    return buildYAxisTicks(chart.minVal, chart.maxVal, 4, (val) =>
+      formatPowerAxisTick(val, unit, span),
+    );
+  }, [chart.maxVal, chart.minVal, chartSeries.length, liveSummary, unit]);
   const resolutionLabel = `${granularity.charAt(0).toUpperCase()}${granularity.slice(1)} · ${startDate} to ${endDate}`;
   const isLive = feedState === "live" && Boolean(liveSummary);
   const capacityFactor =
@@ -242,11 +314,6 @@ export function GenerationProduction() {
   const toggleWidget = (id: GenerationWidgetId) => {
     setSelectedWidget((curr) => (curr === id ? null : id));
   };
-
-  const selectedFuelItem =
-    selectedWidget?.startsWith("fuel:") && liveSummary
-      ? liveSummary.mix.find((m) => m.label === selectedWidget.slice(5)) ?? null
-      : null;
 
   return (
     <main className="analytical-shell">
@@ -397,31 +464,72 @@ export function GenerationProduction() {
 
       <section className="analytical-grid">
         <article className="analytical-panel wide">
-          <header><div><p>PRODUCTION · {granularity.toUpperCase()}</p><h2>Generation curve & source mix</h2></div></header>
-          <div className="analytical-chart">
-            <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`Generation ${granularity} trend`}>
-              {chart.primaryPath && <path d={chart.primaryPath} fill="none" stroke="#4ba8d1" strokeWidth="4" />}
-              {chart.secondaryPath && <path d={chart.secondaryPath} fill="none" stroke="#78c69a" strokeWidth="3" strokeDasharray="7 6" />}
-            </svg>
-            <div className="analytical-axis">
-              {chart.ticks.map((tick, index) => <span key={`${tick}-${index}`}>{tick}</span>)}
+          <header>
+            <div>
+              <p>PRODUCTION · {granularity.toUpperCase()}</p>
+              <h2>
+                {selectedFuelItem
+                  ? `${selectedFuelItem.label} output & total generation curve`
+                  : "Generation curve & source mix"}
+              </h2>
             </div>
+            <button
+              type="button"
+              aria-label="Chart unit"
+              onClick={() => setUnit((u) => (u === "MW" ? "GW" : "MW"))}
+            >
+              {unit} <ChevronDown size={14} />
+            </button>
+          </header>
+          <div className="analytical-chart-frame">
+            <div className="chart-y-axis tabular-nums" aria-label={`Power axis (${unit})`}>
+              <span className="chart-axis-title">Power ({unit})</span>
+              <div className="chart-axis-ticks">
+                {yTicks.map((tick, idx) => (
+                  <span key={`${tick}-${idx}`}>{tick}</span>
+                ))}
+              </div>
+            </div>
+            <div className="analytical-chart">
+              <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`Generation ${granularity} trend`}>
+                {chart.primaryPath && <path d={chart.primaryPath} fill="none" stroke="#4ba8d1" strokeWidth="4" />}
+                {chart.secondaryPath && <path d={chart.secondaryPath} fill="none" stroke="#78c69a" strokeWidth="3" strokeDasharray="7 6" />}
+                {selectedFuelItem && chart.fuelPath && (
+                  <path d={chart.fuelPath} fill="none" stroke={selectedFuelItem.color} strokeWidth="3" />
+                )}
+              </svg>
+              <div className="analytical-axis">
+                {chart.ticks.map((tick, index) => <span key={`${tick}-${index}`}>{tick}</span>)}
+              </div>
+            </div>
+          </div>
+          <div className="chart-legend px-4 pt-1 pb-2">
+            <span><i className="blue" /> Total generation</span>
+            <span><i className="green" /> Renewable (Hydro + Wind + Solar)</span>
+            {selectedFuelItem && (
+              <span>
+                <i style={{ background: selectedFuelItem.color }} /> {selectedFuelItem.label} ({selectedFuelItem.pct}%)
+              </span>
+            )}
           </div>
           <div className="source-bars">
             {liveSummary ? (
-              liveSummary.mix.map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  className={`clickable-bar-row${selectedWidget === `fuel:${item.label}` ? " is-selected" : ""}`}
-                  aria-pressed={selectedWidget === `fuel:${item.label}`}
-                  onClick={() => toggleWidget(`fuel:${item.label}`)}
-                >
-                  <span>{item.label}</span>
-                  <i><b style={{ width: `${Math.min(100, item.pct * 2)}%`, background: item.color }} /></i>
-                  <strong>{item.pct}%</strong>
-                </button>
-              ))
+              liveSummary.mix.map((item) => {
+                const isFuelSelected = selectedFuelItem?.label === item.label;
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    className={`clickable-bar-row${isFuelSelected ? " is-selected" : ""}`}
+                    aria-pressed={isFuelSelected}
+                    onClick={() => toggleWidget(`fuel:${item.label}`)}
+                  >
+                    <span>{item.label}</span>
+                    <i><b style={{ width: `${Math.min(100, item.pct * 2)}%`, background: item.color }} /></i>
+                    <strong>{item.pct}%</strong>
+                  </button>
+                );
+              })
             ) : (
               <div className="text-xs text-[#8494a5]">
                 {feedState === "unavailable" ? "Generation mix unavailable." : "Loading live generation mix…"}

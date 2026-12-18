@@ -11,6 +11,7 @@ import {
   type FlowTimeHorizon,
   type InterconnectorCorridor,
 } from "@/lib/interconnectors";
+import { buildYAxisTicks, formatPowerAxisTick } from "@/lib/chart-axis";
 
 const HORIZONS: FlowTimeHorizon[] = ["1H", "24H", "7D", "30D"];
 
@@ -77,8 +78,16 @@ export function InterconnectorInspector({
         ? `${flowLine} L${coords[coords.length - 1].x.toFixed(1)},${(height - padY).toFixed(1)} L${coords[0].x.toFixed(1)},${(height - padY).toFixed(1)} Z`
         : "";
 
-    return { width, height, coords, flowLine, capLine, areaPath };
+    return { width, height, maxCap, coords, flowLine, capLine, areaPath };
   }, [corridor.nominalCapacityMw, history]);
+
+  const yTicks = useMemo(
+    () =>
+      buildYAxisTicks(0, chartGeometry.maxCap, 3, (val) =>
+        formatPowerAxisTick(val, unit, chartGeometry.maxCap),
+      ),
+    [chartGeometry.maxCap, unit],
+  );
 
   const isLimited = corridor.status === "limited" || utilizationPct >= 85;
   const flowSummaryText =
@@ -195,51 +204,63 @@ export function InterconnectorInspector({
         </div>
 
         <div className="inspector-chart-box">
-          <svg
-            viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
-            role="img"
-            aria-label={`${corridor.label} flow history`}
-          >
-            <defs>
-              <linearGradient id={`flowGrad-${corridor.id}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor={isLimited ? "#e0a64e" : "#59a9ff"} stopOpacity="0.32" />
-                <stop offset="100%" stopColor={isLimited ? "#e0a64e" : "#59a9ff"} stopOpacity="0.02" />
-              </linearGradient>
-            </defs>
-            {chartGeometry.areaPath && (
-              <path d={chartGeometry.areaPath} fill={`url(#flowGrad-${corridor.id})`} />
-            )}
-            {chartGeometry.capLine && (
-              <path
-                d={chartGeometry.capLine}
-                fill="none"
-                stroke="#6b8296"
-                strokeWidth="1.2"
-                strokeDasharray="4 4"
-              />
-            )}
-            {chartGeometry.flowLine && (
-              <path
-                d={chartGeometry.flowLine}
-                fill="none"
-                stroke={isLimited ? "#e0a64e" : "#59a9ff"}
-                strokeWidth="2.2"
-              />
-            )}
-            {chartGeometry.coords.map((item) => (
-              <circle
-                key={item.point.label}
-                cx={item.x}
-                cy={item.y}
-                r="2.4"
-                fill={isLimited ? "#f5c478" : "#9bd0ff"}
-              />
-            ))}
-          </svg>
-          <div className="inspector-axis">
-            {history.map((point) => (
-              <span key={point.label}>{point.label}</span>
-            ))}
+          <div className="inspector-chart-stage">
+            <div className="inspector-y-axis tabular-nums" aria-label={`Flow Y-axis (${unit})`}>
+              <span className="chart-axis-title">Flow ({unit})</span>
+              <div className="chart-axis-ticks">
+                {yTicks.map((tick, idx) => (
+                  <span key={`${tick}-${idx}`}>{tick}</span>
+                ))}
+              </div>
+            </div>
+            <div className="inspector-plot-col">
+              <svg
+                viewBox={`0 0 ${chartGeometry.width} ${chartGeometry.height}`}
+                role="img"
+                aria-label={`${corridor.label} flow history`}
+              >
+                <defs>
+                  <linearGradient id={`flowGrad-${corridor.id}`} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor={isLimited ? "#e0a64e" : "#59a9ff"} stopOpacity="0.32" />
+                    <stop offset="100%" stopColor={isLimited ? "#e0a64e" : "#59a9ff"} stopOpacity="0.02" />
+                  </linearGradient>
+                </defs>
+                {chartGeometry.areaPath && (
+                  <path d={chartGeometry.areaPath} fill={`url(#flowGrad-${corridor.id})`} />
+                )}
+                {chartGeometry.capLine && (
+                  <path
+                    d={chartGeometry.capLine}
+                    fill="none"
+                    stroke="#6b8296"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 4"
+                  />
+                )}
+                {chartGeometry.flowLine && (
+                  <path
+                    d={chartGeometry.flowLine}
+                    fill="none"
+                    stroke={isLimited ? "#e0a64e" : "#59a9ff"}
+                    strokeWidth="2.2"
+                  />
+                )}
+                {chartGeometry.coords.map((item) => (
+                  <circle
+                    key={item.point.label}
+                    cx={item.x}
+                    cy={item.y}
+                    r="2.4"
+                    fill={isLimited ? "#f5c478" : "#9bd0ff"}
+                  />
+                ))}
+              </svg>
+              <div className="inspector-axis">
+                {history.map((point) => (
+                  <span key={point.label}>{point.label}</span>
+                ))}
+              </div>
+            </div>
           </div>
           <div className="inspector-chart-legend">
             <span><i className={isLimited ? "flow limited" : "flow"} /> Actual flow</span>

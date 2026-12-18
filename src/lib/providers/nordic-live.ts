@@ -2,6 +2,7 @@ import { ElprisetjustnuProvider } from "./elprisetjustnu";
 import { assertAllowedHttpsUrl, fetchWithGuards, type FetchImplementation } from "./http-guard";
 import type { EnergyProvider, NormalizedPoint } from "./types";
 import type { SystemIncident } from "@/lib/incidents";
+import { sortIncidentsByPriority } from "@/lib/incidents-analytics";
 import {
   buildZoneOverviewSummary,
   getMarketZoneDescriptor,
@@ -10,6 +11,19 @@ import {
 } from "@/lib/market-analytics";
 import { aggregateNumericSeries, shiftIsoDate } from "@/lib/time-granularity";
 import { SUPPORTED_MAP_ZONES, type ZoneHourlyPricePoint } from "@/lib/zone-prices";
+import {
+  alignPriceAndConsumptionSeries,
+  buildCorrelationTimeScale,
+  buildPredictedCorrelationTrajectory,
+  classifyCorrelationStrength,
+  computeLagCorrelations,
+  getZoneCorrelationMeta,
+  ZONE_DEMAND_ALLOCATIONS,
+  type AlignedPriceLoadPoint,
+  type CorrelationTimeSlice,
+  type LagCorrelationItem,
+  type LinearRegressionSummary,
+} from "@/lib/correlation-analytics";
 
 const MAX_BYTES = 6_000_000;
 
@@ -240,6 +254,71 @@ export interface EnerginetHistoricalSlice {
   exchangeSumMw: number;
 }
 
+const EN_MAX_CONCURRENT = 1;
+const EN_MIN_SPACING_MS = 220;
+let enInFlight = 0;
+let enLastStartMs = 0;
+let enCooldownUntilMs = 0;
+const enWaitQueue: Array<() => void> = [];
+
+async function withEnerginetSlot<T>(task: () => Promise<T>, pace = true): Promise<T> {
+  if (enInFlight >= EN_MAX_CONCURRENT) {
+    await new Promise<void>((resolve) => {
+      enWaitQueue.push(resolve);
+    });
+  }
+  enInFlight += 1;
+  try {
+    if (pace) {
+      const waitMs = Math.max(enLastStartMs + EN_MIN_SPACING_MS, enCooldownUntilMs) - Date.now();
+      if (waitMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
+      }
+      enLastStartMs = Date.now();
+    }
+    return await task();
+  } finally {
+    enInFlight -= 1;
+    const next = enWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+async function fetchEnerginetText(
+  fetchImpl: FetchImplementation,
+  url: string,
+  opts: { providerLabel: string; timeoutMs: number; signal?: AbortSignal },
+): Promise<string> {
+  const pace = fetchImpl === fetch;
+  const maxAttempts = pace ? 3 : 1;
+  let lastErr: unknown;
+  for (let i = 0; i < maxAttempts; i += 1) {
+    try {
+      return await withEnerginetSlot(
+        () =>
+          fetchWithGuards(fetchImpl, url, {
+            providerLabel: opts.providerLabel,
+            maxBytes: MAX_BYTES,
+            timeoutMs: opts.timeoutMs,
+            signal: opts.signal,
+          }),
+        pace,
+      );
+    } catch (err) {
+      lastErr = err;
+      if (opts.signal?.aborted || i === maxAttempts - 1) throw err;
+      const isRateLimit = err instanceof Error && err.message.includes("429");
+      const delayMs = isRateLimit ? 1800 * (i + 1) : 400;
+      if (isRateLimit) {
+        enCooldownUntilMs = Math.max(enCooldownUntilMs, Date.now() + delayMs);
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      if (opts.signal?.aborted) throw err;
+    }
+  }
+  throw lastErr;
+}
+
 export async function fetchEnerginetProdexHistory(
   fetchImpl: FetchImplementation = fetch,
   signal?: AbortSignal,
@@ -249,9 +328,8 @@ export async function fetchEnerginetProdexHistory(
   return cachedLoad(`energinet-prodex-${safeLimit}`, 300_000, async () => {
     const url = `https://api.energidataservice.dk/dataset/ElectricityProdex5MinRealtime?limit=${safeLimit}&sort=Minutes5UTC%20DESC`;
     assertAllowedHttpsUrl(url, "api.energidataservice.dk", "/dataset/");
-    const text = await fetchWithGuards(fetchImpl, url, {
+    const text = await fetchEnerginetText(fetchImpl, url, {
       providerLabel: "Energi Data Service 5-Min",
-      maxBytes: MAX_BYTES,
       timeoutMs: 10_000,
       signal,
     });
@@ -323,9 +401,8 @@ export async function fetchEnerginetSettlementHistory(
   return cachedLoad(`energinet-settlement-${safeLimit}`, 600_000, async () => {
     const url = `https://api.energidataservice.dk/dataset/ProductionConsumptionSettlement?limit=${safeLimit}&sort=HourUTC%20DESC`;
     assertAllowedHttpsUrl(url, "api.energidataservice.dk", "/dataset/");
-    const text = await fetchWithGuards(fetchImpl, url, {
+    const text = await fetchEnerginetText(fetchImpl, url, {
       providerLabel: "Energi Data Service Settlement",
-      maxBytes: MAX_BYTES,
       timeoutMs: 12_000,
       signal,
     });
@@ -478,10 +555,11 @@ export interface EnergyChartsPowerResult {
   renewableShareGen: number[];
 }
 
-const EC_MAX_CONCURRENT = 2;
-const EC_MIN_SPACING_MS = 280;
+const EC_MAX_CONCURRENT = 1;
+const EC_MIN_SPACING_MS = 720;
 let ecInFlight = 0;
 let ecLastStartMs = 0;
+let ecCooldownUntilMs = 0;
 const ecWaitQueue: Array<() => void> = [];
 
 async function withEnergyChartsSlot<T>(task: () => Promise<T>, pace = true): Promise<T> {
@@ -493,7 +571,7 @@ async function withEnergyChartsSlot<T>(task: () => Promise<T>, pace = true): Pro
   ecInFlight += 1;
   try {
     if (pace) {
-      const waitMs = ecLastStartMs + EC_MIN_SPACING_MS - Date.now();
+      const waitMs = Math.max(ecLastStartMs + EC_MIN_SPACING_MS, ecCooldownUntilMs) - Date.now();
       if (waitMs > 0) {
         await new Promise<void>((resolve) => setTimeout(resolve, waitMs));
       }
@@ -522,7 +600,7 @@ function buildEcWindowParams(window?: EnergyChartsWindow): { query: string; cach
   return {
     query: `&start=${s}&end=${e}`,
     cacheSuffix: `${s}-${e}`,
-    timeoutMs: spanDays > 45 ? 18_000 : 10_000,
+    timeoutMs: spanDays > 45 ? 18_000 : 12_000,
   };
 }
 
@@ -545,7 +623,7 @@ async function fetchEnergyChartsText(
     );
 
   let lastErr: unknown;
-  const maxAttempts = pace ? 3 : 2;
+  const maxAttempts = pace ? 5 : 2;
   for (let i = 0; i < maxAttempts; i += 1) {
     try {
       return await attempt();
@@ -553,7 +631,10 @@ async function fetchEnergyChartsText(
       lastErr = err;
       if (opts.signal?.aborted || i === maxAttempts - 1) throw err;
       const isRateLimit = err instanceof Error && err.message.includes("429");
-      const delayMs = pace ? (isRateLimit ? 1150 * (i + 1) : 450) : 50;
+      const delayMs = pace ? (isRateLimit ? 3000 + i * 1000 : 500) : 50;
+      if (pace && isRateLimit) {
+        ecCooldownUntilMs = Math.max(ecCooldownUntilMs, Date.now() + delayMs);
+      }
       await new Promise((resolve) => setTimeout(resolve, delayMs));
       if (opts.signal?.aborted) throw err;
     }
@@ -562,7 +643,7 @@ async function fetchEnergyChartsText(
 }
 
 export async function fetchEnergyChartsPower(
-  countryCode: "se" | "no" | "fi" | "ee" | "lv" | "lt",
+  countryCode: "se" | "no" | "fi" | "ee" | "lv" | "lt" | "de" | "pl",
   fetchImpl: FetchImplementation = fetch,
   signal?: AbortSignal,
   window?: EnergyChartsWindow,
@@ -1202,7 +1283,8 @@ export async function fetchNordPoolUmmIncidents(
     const body = JSON.parse(text) as { items?: RawUmmMessage[] };
     const nordicRegex = /\b(SE[1-4]|NO[1-5]|DK[1-2]|FI|EE|LV|LT)\b/i;
     const items = (body.items ?? []).filter((item) => nordicRegex.test(JSON.stringify(item)));
-    return items.slice(0, 24).map((item, idx) => mapRawUmmToIncident(item, idx));
+    const mapped = items.map((item, idx) => mapRawUmmToIncident(item, idx));
+    return sortIncidentsByPriority(mapped).slice(0, 48);
   });
 }
 
@@ -1258,6 +1340,26 @@ async function fetchGbpToEurRate(
   });
 }
 
+function splitIsoDateChunks(fromIso: string, toIso: string, maxInclusiveDays = 6): Array<{ from: string; to: string }> {
+  const startMs = Date.parse(`${fromIso}T00:00:00.000Z`);
+  const endMs = Date.parse(`${toIso}T00:00:00.000Z`);
+  if (Number.isNaN(startMs) || Number.isNaN(endMs) || endMs < startMs) {
+    return [{ from: fromIso, to: toIso }];
+  }
+  const chunks: Array<{ from: string; to: string }> = [];
+  const stepMs = Math.max(1, maxInclusiveDays - 1) * 86_400_000;
+  let cur = startMs;
+  while (cur <= endMs) {
+    const sliceEnd = Math.min(endMs, cur + stepMs);
+    chunks.push({
+      from: new Date(cur).toISOString().slice(0, 10),
+      to: new Date(sliceEnd).toISOString().slice(0, 10),
+    });
+    cur = sliceEnd + 86_400_000;
+  }
+  return chunks;
+}
+
 async function fetchGbRawPricePoints(
   fromIso: string,
   toIso: string,
@@ -1265,32 +1367,45 @@ async function fetchGbRawPricePoints(
   signal?: AbortSignal,
 ): Promise<Array<{ timestamp: string; value: number }>> {
   return cachedLoad(`elexon-gb-raw-${fromIso}-${toIso}`, 600_000, async () => {
-    const url = `https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index?from=${fromIso}T00:00Z&to=${toIso}T23:59Z&dataProviders=APXMIDP`;
-    assertAllowedHttpsUrl(url, "data.elexon.co.uk", "/bmrs/api/v1/");
-    const [fxRate, text] = await Promise.all([
-      fetchGbpToEurRate(fetchImpl, signal),
-      fetchWithGuards(fetchImpl, url, {
-        providerLabel: "Elexon BMRS Market Index",
-        maxBytes: 1_500_000,
-        timeoutMs: 8_000,
-        signal,
+    const chunks = splitIsoDateChunks(fromIso, toIso, 6);
+    const fxRate = await fetchGbpToEurRate(fetchImpl, signal);
+    const settled = await Promise.allSettled(
+      chunks.map(async (chunk) => {
+        const url = `https://data.elexon.co.uk/bmrs/api/v1/balancing/pricing/market-index?from=${chunk.from}T00:00Z&to=${chunk.to}T23:59Z&dataProviders=APXMIDP`;
+        assertAllowedHttpsUrl(url, "data.elexon.co.uk", "/bmrs/api/v1/");
+        const text = await fetchWithGuards(fetchImpl, url, {
+          providerLabel: "Elexon BMRS Market Index",
+          maxBytes: 1_500_000,
+          timeoutMs: 8_000,
+          signal,
+        });
+        const body = JSON.parse(text) as {
+          data?: Array<{ startTime?: string; price?: number; volume?: number }>;
+        };
+        return (body.data ?? [])
+          .filter(
+            (r) =>
+              typeof r.startTime === "string" &&
+              typeof r.price === "number" &&
+              Number.isFinite(r.price) &&
+              (r.volume ?? 1) > 0,
+          )
+          .map((r) => ({
+            timestamp: r.startTime as string,
+            value: Number(((r.price as number) * fxRate).toFixed(2)),
+          }));
       }),
-    ]);
-    const body = JSON.parse(text) as {
-      data?: Array<{ startTime?: string; price?: number; volume?: number }>;
-    };
-    return (body.data ?? [])
-      .filter(
-        (r) =>
-          typeof r.startTime === "string" &&
-          typeof r.price === "number" &&
-          Number.isFinite(r.price) &&
-          (r.volume ?? 1) > 0,
-      )
-      .map((r) => ({
-        timestamp: r.startTime as string,
-        value: Number(((r.price as number) * fxRate).toFixed(2)),
-      }))
+    );
+
+    const byTs = new Map<string, number>();
+    for (const res of settled) {
+      if (res.status !== "fulfilled") continue;
+      for (const pt of res.value) {
+        byTs.set(pt.timestamp, pt.value);
+      }
+    }
+    return Array.from(byTs.entries())
+      .map(([timestamp, value]) => ({ timestamp, value }))
       .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   });
 }
@@ -1568,14 +1683,26 @@ async function fetchEnerginetDayAheadSeriesByArea(
   fetchImpl: FetchImplementation = fetch,
   signal?: AbortSignal,
   limit = 260,
+  opts?: { startDate?: string; filterAreas?: string[] },
 ): Promise<Record<string, MarketSeriesPoint[]>> {
-  return cachedLoad(`energinet-da-series-${limit}`, 300_000, async () => {
-    const url = `https://api.energidataservice.dk/dataset/DayAheadPrices?limit=${limit}&sort=TimeUTC%20DESC`;
+  const filterKey = opts?.filterAreas?.join(",") ?? "all";
+  const startKey = opts?.startDate ?? "desc";
+  return cachedLoad(`energinet-da-series-${limit}-${startKey}-${filterKey}`, 300_000, async () => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (opts?.startDate) {
+      params.set("start", `${opts.startDate}T00:00`);
+      params.set("sort", "TimeUTC ASC");
+    } else {
+      params.set("sort", "TimeUTC DESC");
+    }
+    if (opts?.filterAreas && opts.filterAreas.length > 0) {
+      params.set("filter", JSON.stringify({ PriceArea: opts.filterAreas }));
+    }
+    const url = `https://api.energidataservice.dk/dataset/DayAheadPrices?${params.toString()}`;
     assertAllowedHttpsUrl(url, "api.energidataservice.dk", "/dataset/");
-    const text = await fetchWithGuards(fetchImpl, url, {
+    const text = await fetchEnerginetText(fetchImpl, url, {
       providerLabel: "Energi Data Service Prices",
-      maxBytes: MAX_BYTES,
-      timeoutMs: 8_000,
+      timeoutMs: 10_000,
       signal,
     });
     const body = JSON.parse(text) as {
@@ -2088,4 +2215,417 @@ export class NordicLiveProvider implements EnergyProvider {
       quality: "high",
     }));
   }
+}
+
+export async function fetchGbDemandOutturn(
+  fromIso: string,
+  toIso: string,
+  fetchImpl: FetchImplementation = fetch,
+  signal?: AbortSignal,
+): Promise<MarketSeriesPoint[]> {
+  return cachedLoad(`elexon-gb-demand-${fromIso}-${toIso}`, 600_000, async () => {
+    const chunks = splitIsoDateChunks(fromIso, toIso, 6);
+    const settled = await Promise.allSettled(
+      chunks.map(async (chunk) => {
+        const url = `https://data.elexon.co.uk/bmrs/api/v1/demand/outturn?settlementDateFrom=${chunk.from}&settlementDateTo=${chunk.to}`;
+        assertAllowedHttpsUrl(url, "data.elexon.co.uk", "/bmrs/api/v1/");
+        const text = await fetchWithGuards(fetchImpl, url, {
+          providerLabel: "Elexon BMRS Demand Outturn",
+          maxBytes: 2_500_000,
+          timeoutMs: 10_000,
+          signal,
+        });
+        const body = JSON.parse(text) as {
+          data?: Array<{
+            startTime?: string;
+            initialDemandOutturn?: number | null;
+            initialTransmissionSystemDemandOutturn?: number | null;
+          }>;
+        };
+        return (body.data ?? [])
+          .filter((row) => {
+            const val = row.initialDemandOutturn ?? row.initialTransmissionSystemDemandOutturn;
+            return typeof row.startTime === "string" && typeof val === "number" && Number.isFinite(val) && val > 0;
+          })
+          .map((row) => ({
+            timestamp: row.startTime as string,
+            value: Math.round((row.initialDemandOutturn ?? row.initialTransmissionSystemDemandOutturn) as number),
+          }));
+      }),
+    );
+
+    const byTs = new Map<string, number>();
+    for (const res of settled) {
+      if (res.status !== "fulfilled") continue;
+      for (const pt of res.value) {
+        byTs.set(pt.timestamp, pt.value);
+      }
+    }
+    return Array.from(byTs.entries())
+      .map(([timestamp, value]) => ({ timestamp, value }))
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  });
+}
+
+export type CorrelationHorizonRange = "24H" | "7D" | "30D";
+
+export interface ZoneCorrelationPayload {
+  zone: string;
+  label: string;
+  country: string;
+  priceProvider: string;
+  loadProvider: string;
+  historical: AlignedPriceLoadPoint[];
+  predicted: AlignedPriceLoadPoint[];
+  regression: LinearRegressionSummary;
+  lagCorrelations: LagCorrelationItem[];
+  tier: ReturnType<typeof classifyCorrelationStrength>;
+}
+
+export interface CorrelationsDatasetResponse {
+  status: "ok";
+  dataStatus: "live";
+  updatedAt: string;
+  range: CorrelationHorizonRange;
+  resolution: "hourly" | "daily";
+  selectedZone: string;
+  zoneDetails: Record<string, ZoneCorrelationPayload>;
+  timeScale: CorrelationTimeSlice[];
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const runWorker = async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      results[idx] = await worker(items[idx]);
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(Math.max(1, concurrency), items.length) }, () => runWorker()),
+  );
+  return results;
+}
+
+export async function fetchCorrelationsDataset(
+  opts: {
+    range: CorrelationHorizonRange;
+    selectedZone?: string;
+    fetchImpl?: FetchImplementation;
+    signal?: AbortSignal;
+  },
+): Promise<CorrelationsDatasetResponse> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const signal = opts.signal;
+  const range = opts.range;
+
+  const base = await cachedLoad(`correlations-dataset-${range}-v2`, 300_000, async () => {
+    const resolution: "hourly" | "daily" = range === "30D" ? "daily" : "hourly";
+    const spanDays = range === "24H" ? 2 : range === "7D" ? 7 : 30;
+    const stepsAhead = range === "24H" ? 18 : range === "7D" ? 24 : 7;
+    const nowMs = Date.now();
+    const hourAnchorSec = Math.floor(nowMs / 3_600_000) * 3_600;
+    // Share a unified 31-day Energy-Charts window when fetching live so 24H <-> 7D <-> 30D switches reuse cache without 429 bursts
+    const ecSpanDays = fetchImpl === fetch ? 31 : spanDays;
+    const loadEcWindow: EnergyChartsWindow = {
+      startUnix: hourAnchorSec - ecSpanDays * 86_400,
+      endUnix: hourAnchorSec + 3_600,
+    };
+    const priceEcWindow: EnergyChartsWindow = {
+      startUnix: hourAnchorSec - ecSpanDays * 86_400,
+      endUnix: hourAnchorSec + 36 * 3_600,
+    };
+
+    const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+    const fromIso = shiftIsoDate(todayIso, -(spanDays - 1));
+    const tomorrowIso = shiftIsoDate(todayIso, 1);
+    const edFromIso = shiftIsoDate(todayIso, -Math.max(spanDays, 30));
+
+    const ecLoadCountries: Array<"se" | "no" | "fi" | "ee" | "lv" | "lt" | "de" | "pl"> = [
+      "se",
+      "no",
+      "fi",
+      "ee",
+      "lv",
+      "lt",
+      "de",
+      "pl",
+    ];
+    const elpriset = new ElprisetjustnuProvider(fetchImpl);
+    const seZones = ["SE1", "SE2", "SE3", "SE4"] as const;
+    const noZones = ["NO1", "NO2", "NO3", "NO4", "NO5"] as const;
+    const ecPriceZones = ["FI", "EE", "LV", "LT", "PL"] as const;
+
+    const seDaysToFetch = Array.from({ length: spanDays + 1 }, (_, i) =>
+      new Date(`${shiftIsoDate(fromIso, i)}T12:00:00.000Z`),
+    );
+    const osloToday = new Intl.DateTimeFormat("sv-SE", {
+      timeZone: "Europe/Oslo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date(nowMs));
+    const osloFrom = shiftIsoDate(osloToday, -(spanDays - 1));
+    const noDatesToFetch = Array.from({ length: spanDays + 1 }, (_, i) =>
+      shiftIsoDate(osloFrom, i),
+    );
+
+    const sePriceTasks = seZones.flatMap((z) => seDaysToFetch.map((d) => ({ zone: z, date: d })));
+    const noPriceTasks = noZones.flatMap((z) => noDatesToFetch.map((iso) => ({ zone: z, iso })));
+
+    const [
+      ecLoads,
+      dkLoadHistory,
+      gbLoadSeries,
+      seTaskResults,
+      noTaskResults,
+      edPriceGrouped,
+      gbPriceSeries,
+      ecPricePayloads,
+    ] = await Promise.all([
+      Promise.all(
+        ecLoadCountries.map(async (cc): Promise<[string, MarketSeriesPoint[]]> => {
+          try {
+            const res = await fetchEnergyChartsPower(cc, fetchImpl, signal, loadEcWindow);
+            const pts: MarketSeriesPoint[] = [];
+            for (let i = 0; i < Math.min(res.timestamps.length, res.loadSeries.length); i += 1) {
+              const val = res.loadSeries[i];
+              if (typeof val === "number" && Number.isFinite(val) && val > 0) {
+                pts.push({ timestamp: res.timestamps[i], value: Math.round(val) });
+              }
+            }
+            return [cc, pts];
+          } catch {
+            return [cc, []];
+          }
+        }),
+      ),
+      (async (): Promise<MarketSeriesPoint[]> => {
+        try {
+          if (range === "24H") {
+            const rows = await fetchEnerginetProdexHistory(fetchImpl, signal, 1400);
+            return rows.map((r) => ({ timestamp: r.timestamp, value: r.consumptionMw }));
+          }
+          const [settlement, prodex] = await Promise.all([
+            fetchEnerginetSettlementHistory(fetchImpl, signal, 2000).catch(() => []),
+            fetchEnerginetProdexHistory(fetchImpl, signal, 2600).catch(() => []),
+          ]);
+          const byHour = new Map<string, number>();
+          for (const row of settlement) {
+            byHour.set(row.timestamp.slice(0, 13), row.consumptionMw);
+          }
+          for (const row of prodex) {
+            const hKey = row.timestamp.slice(0, 13);
+            if (!byHour.has(hKey)) {
+              byHour.set(hKey, row.consumptionMw);
+            }
+          }
+          return Array.from(byHour.entries())
+            .map(([h, value]) => ({ timestamp: `${h}:00:00.000Z`, value }))
+            .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+        } catch {
+          return [];
+        }
+      })(),
+      fetchGbDemandOutturn(fromIso, todayIso, fetchImpl, signal).catch(() => [] as MarketSeriesPoint[]),
+      runWithConcurrency(sePriceTasks, 16, async (task) => {
+        try {
+          const pts = await elpriset.getPrices(task.zone, task.date, signal);
+          return {
+            zone: task.zone,
+            points: pts.map((p) => ({ timestamp: p.timestamp, value: p.value })),
+          };
+        } catch {
+          return { zone: task.zone, points: [] as MarketSeriesPoint[] };
+        }
+      }),
+      runWithConcurrency(noPriceTasks, 16, async (task) => {
+        try {
+          const rows = await fetchHvakosterNorwayDay(task.zone, fetchImpl, signal, task.iso);
+          const points = rows
+            .filter(
+              (row) =>
+                typeof row.time_start === "string" &&
+                typeof row.EUR_per_kWh === "number" &&
+                Number.isFinite(row.EUR_per_kWh),
+            )
+            .map((row) => ({
+              timestamp: row.time_start as string,
+              value: Number(((row.EUR_per_kWh as number) * 1000).toFixed(2)),
+            }));
+          return { zone: task.zone, points };
+        } catch {
+          return { zone: task.zone, points: [] as MarketSeriesPoint[] };
+        }
+      }),
+      fetchEnerginetDayAheadSeriesByArea(fetchImpl, signal, 10000, {
+        startDate: edFromIso,
+        filterAreas: ["DK1", "DK2", "DE"],
+      }).catch(() => ({} as Record<string, MarketSeriesPoint[]>)),
+      fetchGbRawPricePoints(fromIso, tomorrowIso, fetchImpl, signal).catch(() => [] as MarketSeriesPoint[]),
+      Promise.all(
+        ecPriceZones.map(async (z): Promise<[string, MarketSeriesPoint[]]> => {
+          try {
+            const payload = await fetchEnergyChartsPricePayload(
+              z,
+              fetchImpl,
+              signal,
+              priceEcWindow,
+            );
+            const unix = payload.unix_seconds ?? [];
+            const prices = payload.price ?? [];
+            const pts: MarketSeriesPoint[] = [];
+            for (let i = 0; i < Math.min(unix.length, prices.length); i += 1) {
+              const ts = unix[i];
+              const val = prices[i];
+              if (typeof ts === "number" && typeof val === "number" && Number.isFinite(val)) {
+                pts.push({ timestamp: new Date(ts * 1000).toISOString(), value: Number(val.toFixed(2)) });
+              }
+            }
+            return [z, pts];
+          } catch {
+            return [z, []];
+          }
+        }),
+      ),
+    ]);
+
+    const loadByCountry: Record<string, MarketSeriesPoint[]> = {
+      dk: dkLoadHistory,
+      gb: gbLoadSeries,
+    };
+    for (const [cc, pts] of ecLoads) {
+      loadByCountry[cc] = pts;
+    }
+
+    const sePriceMap: Record<string, MarketSeriesPoint[]> = { SE1: [], SE2: [], SE3: [], SE4: [] };
+    for (const item of seTaskResults) {
+      sePriceMap[item.zone].push(...item.points);
+    }
+    const sePriceEntries: Array<[string, MarketSeriesPoint[]]> = seZones.map((z) => [
+      z,
+      sePriceMap[z].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
+    ]);
+
+    const noPriceMap: Record<string, MarketSeriesPoint[]> = { NO1: [], NO2: [], NO3: [], NO4: [], NO5: [] };
+    for (const item of noTaskResults) {
+      noPriceMap[item.zone].push(...item.points);
+    }
+    const noPriceEntries: Array<[string, MarketSeriesPoint[]]> = noZones.map((z) => [
+      z,
+      noPriceMap[z].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
+    ]);
+
+    const priceByZone: Record<string, MarketSeriesPoint[]> = {
+      GB: gbPriceSeries,
+      DK1: edPriceGrouped.DK1 ?? [],
+      DK2: edPriceGrouped.DK2 ?? [],
+      DE: edPriceGrouped.DE ?? [],
+    };
+    for (const [z, pts] of [...sePriceEntries, ...noPriceEntries, ...ecPricePayloads]) {
+      if (pts.length > 0 || !priceByZone[z]?.length) {
+        priceByZone[z] = pts;
+      }
+    }
+
+    const zoneDetails: Record<string, ZoneCorrelationPayload> = {};
+    const timeScaleInput: Record<
+      string,
+      { historical: AlignedPriceLoadPoint[]; predicted: AlignedPriceLoadPoint[] }
+    > = {};
+
+    for (const zone of SUPPORTED_MAP_ZONES) {
+      const alloc = ZONE_DEMAND_ALLOCATIONS[zone];
+      const nationalLoad = loadByCountry[alloc.ecCountryCode] ?? [];
+      const zonalLoad = nationalLoad.map((pt) => ({
+        timestamp: pt.timestamp,
+        value: Math.max(10, Math.round(pt.value * alloc.demandShare)),
+      }));
+      const zonalPrices = priceByZone[zone] ?? [];
+
+      const { historical, futurePublishedPrices } = alignPriceAndConsumptionSeries(
+        zonalPrices,
+        zonalLoad,
+        { resolution, nowMs, spanDays },
+      );
+
+      const { predicted, regression } = buildPredictedCorrelationTrajectory(
+        historical,
+        futurePublishedPrices,
+        { resolution, stepsAhead, spanDays },
+      );
+
+      const lagCorrelations = computeLagCorrelations(historical);
+      const meta = getZoneCorrelationMeta(zone);
+
+      zoneDetails[zone] = {
+        zone,
+        label: meta.label,
+        country: meta.country,
+        priceProvider: meta.priceProvider,
+        loadProvider: meta.loadProvider,
+        historical,
+        predicted,
+        regression,
+        lagCorrelations,
+        tier: classifyCorrelationStrength(regression.pearsonR),
+      };
+
+      timeScaleInput[zone] = { historical, predicted };
+    }
+
+    const populatedCount = Object.values(zoneDetails).filter(
+      (z) => z.historical.length >= 2,
+    ).length;
+    if (populatedCount === 0) {
+      throw new Error("All upstream correlation telemetry feeds unavailable");
+    }
+
+    const refZone =
+      (zoneDetails.SE3?.historical.length ?? 0) >= 4
+        ? "SE3"
+        : (SUPPORTED_MAP_ZONES.find((z) => (zoneDetails[z]?.historical.length ?? 0) >= 4) ?? "SE3");
+
+    const timeScale = buildCorrelationTimeScale(timeScaleInput, {
+      referenceZone: refZone,
+      resolution,
+    });
+
+    if (populatedCount < 18) {
+      setTimeout(() => {
+        const entry = cache.get(`correlations-dataset-${range}-v2`);
+        if (entry) cache.delete(`correlations-dataset-${range}-v2`);
+      }, 15_000);
+    }
+
+    return {
+      updatedAt: new Date(nowMs).toISOString(),
+      range,
+      resolution,
+      zoneDetails,
+      timeScale,
+    };
+  });
+
+  const zone =
+    opts.selectedZone && (SUPPORTED_MAP_ZONES as readonly string[]).includes(opts.selectedZone)
+      ? opts.selectedZone
+      : "SE3";
+
+  return {
+    status: "ok",
+    dataStatus: "live",
+    updatedAt: base.updatedAt,
+    range: base.range,
+    resolution: base.resolution,
+    selectedZone: zone,
+    zoneDetails: base.zoneDetails,
+    timeScale: base.timeScale,
+  };
 }

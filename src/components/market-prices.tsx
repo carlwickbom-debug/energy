@@ -14,6 +14,7 @@ import {
   type RegionalOverviewAnalytics,
   type ZoneOverviewSummary,
 } from "@/lib/market-analytics";
+import { buildYAxisTicks, formatEurAxisTick } from "@/lib/chart-axis";
 import { pickAxisTicks } from "@/lib/time-granularity";
 import {
   validateMarketPricesEnvelope,
@@ -221,6 +222,23 @@ export function MarketPrices() {
     metrics.current !== null && regional.regionalAverageEur !== null
       ? Number((metrics.current - regional.regionalAverageEur).toFixed(2))
       : null;
+
+  const priceYTicks = useMemo(() => {
+    if (metrics.minimum === null || metrics.maximum === null) {
+      return ["—", "—", "—"];
+    }
+    const span = Math.max(0, metrics.maximum - metrics.minimum);
+    if (span < 0.05) {
+      return [
+        formatEurAxisTick(metrics.maximum + 10, 20),
+        formatEurAxisTick(metrics.maximum, 20),
+        formatEurAxisTick(metrics.maximum - 10, 20),
+      ];
+    }
+    return buildYAxisTicks(metrics.minimum, metrics.maximum, 3, (val) =>
+      formatEurAxisTick(val, span),
+    );
+  }, [metrics.maximum, metrics.minimum]);
 
   return (
     <main className="market-shell">
@@ -668,56 +686,68 @@ export function MarketPrices() {
               </div>
               <span className="live-price-badge">LIVE · {sourceName.toUpperCase()}</span>
             </header>
-            <div className="price-bars-wrap">
-              {metrics.average !== null && (
-                <div
-                  className="price-avg-line"
-                  style={{ bottom: `calc(${averageLineBottomPct}% + 18px)` }}
-                  aria-hidden="true"
-                >
-                  <span>Avg {metrics.average.toFixed(1)} €</span>
+            <div className="price-bars-stage">
+              <div className="price-y-axis tabular-nums" aria-label="Spot price Y-axis in EUR per MWh">
+                <span className="chart-axis-title">Spot (€/MWh)</span>
+                <div className="price-y-ticks">
+                  {priceYTicks.map((tick, idx) => (
+                    <span key={`${tick}-${idx}`}>{tick}</span>
+                  ))}
                 </div>
-              )}
-              <div className="price-bars" role="img" aria-label={`${zone} spot price chart`}>
-                {displayedPoints.map((point, index) => {
-                  const span =
-                    metrics.maximum !== null && metrics.minimum !== null
-                      ? metrics.maximum - metrics.minimum
-                      : 0;
-                  const height =
-                    span > 0 ? 20 + ((point.value - metrics.minimum!) / span) * 70 : 45;
-                  const labelTime =
-                    resolution === "1d" ? point.timestamp.slice(5, 10) : point.timestamp.slice(11, 16);
-                  const isHigh = point.value >= 100;
-                  const isLow = point.value < 30;
-                  return (
-                    <i
-                      key={`${point.timestamp}-${index}`}
-                      role="button"
-                      tabIndex={0}
-                      className={isHigh ? "bar-high" : isLow ? "bar-low" : undefined}
-                      aria-label={`${labelTime} ${point.value.toFixed(2)} EUR/MWh`}
-                      style={{
-                        height: `${height}%`,
-                        opacity: selectedIndex === null || selectedIndex === index ? 1 : 0.48,
-                      }}
-                      title={`${labelTime} · ${point.value.toFixed(2)} €/MWh — Click to inspect interval`}
-                      onClick={() => setSelectedIndex(index)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          setSelectedIndex(index);
-                        }
-                      }}
-                    />
-                  );
-                })}
               </div>
-            </div>
-            <div className="analytical-axis px-4 pb-2">
-              {axisTicks.map((tick, idx) => (
-                <span key={`${tick}-${idx}`}>{tick}</span>
-              ))}
+              <div className="price-plot-col">
+                <div className="price-bars-wrap">
+                  {metrics.average !== null && (
+                    <div
+                      className="price-avg-line"
+                      style={{ bottom: `calc(${averageLineBottomPct}% + 18px)` }}
+                      aria-hidden="true"
+                    >
+                      <span>Avg {metrics.average.toFixed(1)} €</span>
+                    </div>
+                  )}
+                  <div className="price-bars" role="img" aria-label={`${zone} spot price chart`}>
+                    {displayedPoints.map((point, index) => {
+                      const span =
+                        metrics.maximum !== null && metrics.minimum !== null
+                          ? metrics.maximum - metrics.minimum
+                          : 0;
+                      const height =
+                        span > 0 ? 20 + ((point.value - metrics.minimum!) / span) * 70 : 45;
+                      const labelTime =
+                        resolution === "1d" ? point.timestamp.slice(5, 10) : point.timestamp.slice(11, 16);
+                      const isHigh = point.value >= 100;
+                      const isLow = point.value < 30;
+                      return (
+                        <i
+                          key={`${point.timestamp}-${index}`}
+                          role="button"
+                          tabIndex={0}
+                          className={isHigh ? "bar-high" : isLow ? "bar-low" : undefined}
+                          aria-label={`${labelTime} ${point.value.toFixed(2)} EUR/MWh`}
+                          style={{
+                            height: `${height}%`,
+                            opacity: selectedIndex === null || selectedIndex === index ? 1 : 0.48,
+                          }}
+                          title={`${labelTime} · ${point.value.toFixed(2)} €/MWh — Click to inspect interval`}
+                          onClick={() => setSelectedIndex(index)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              setSelectedIndex(index);
+                            }
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="analytical-axis px-4 pb-2">
+                  {axisTicks.map((tick, idx) => (
+                    <span key={`${tick}-${idx}`}>{tick}</span>
+                  ))}
+                </div>
+              </div>
             </div>
             {inspectedPoint && (
               <div

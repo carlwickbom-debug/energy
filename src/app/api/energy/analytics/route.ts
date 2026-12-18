@@ -13,6 +13,8 @@ import {
   fetchStatnettFrequency,
   fetchStatnettOverviewWithFallback,
 } from "@/lib/providers/nordic-live";
+import { computeCurveBounds } from "@/lib/chart-axis";
+import { mergeAndSortIncidents } from "@/lib/grid-notices";
 import {
   aggregateNumericSeries,
   anchorWindowToSeries,
@@ -168,6 +170,9 @@ export async function GET(request: Request) {
               },
             ];
 
+      const flowVals = bucketed.map((b) => b.value);
+      const flowYBounds = computeCurveBounds(flowVals, { floorZero: true });
+
       return NextResponse.json(
         {
           status: "ok",
@@ -183,10 +188,16 @@ export async function GET(request: Request) {
           trendLabel: `Measured cross-border physical flow (${win.bucketResolution})`,
           breakdownTitle: "Border exchanges",
           unitLabel: "MW",
-          primaryPath: buildSvgCurvePath(
-            bucketed.map((b) => b.value),
-            { width: 800, height: 188, padY: 40 },
-          ),
+          yAxisLabel: "Flow",
+          minValue: flowYBounds.min,
+          maxValue: flowYBounds.max,
+          primaryPath: buildSvgCurvePath(flowVals, {
+            width: 800,
+            height: 188,
+            padY: 40,
+            min: flowYBounds.min,
+            max: flowYBounds.max,
+          }),
           ticks: pickAxisTicks(bucketed.map((b) => b.label), 5),
           breakdown,
         },
@@ -278,6 +289,7 @@ export async function GET(request: Request) {
           : Math.round(snapshot?.generationMw ?? 0);
 
       const pathVals = bucketed.length > 0 ? bucketed.map((b) => b.value) : breakdown.map((b) => b.capMw);
+      const fleetYBounds = computeCurveBounds(pathVals, { floorZero: true });
       const tickLabels =
         bucketed.length > 0
           ? pickAxisTicks(bucketed.map((b) => b.label), 5)
@@ -300,8 +312,17 @@ export async function GET(request: Request) {
               ? `Fleet generation utilization (${win.bucketResolution})`
               : "Installed capacity across generation technologies",
           breakdownTitle: "Capacity by technology",
-          unitLabel: bucketed.length > 0 ? "MW" : "GW",
-          primaryPath: buildSvgCurvePath(pathVals, { width: 800, height: 188, padY: 40 }),
+          unitLabel: "MW",
+          yAxisLabel: bucketed.length > 0 ? "Output" : "Capacity",
+          minValue: fleetYBounds.min,
+          maxValue: fleetYBounds.max,
+          primaryPath: buildSvgCurvePath(pathVals, {
+            width: 800,
+            height: 188,
+            padY: 40,
+            min: fleetYBounds.min,
+            max: fleetYBounds.max,
+          }),
           ticks: tickLabels,
           breakdown: breakdown.map(({ label, pct, detail }) => ({ label, pct, detail })),
         },
@@ -310,7 +331,16 @@ export async function GET(request: Request) {
     }
 
     if (domain === "INCIDENTS") {
-      const allIncidents = await fetchNordPoolUmmIncidents(fetch, controller.signal);
+      const [rawIncidents, freq, statnett] = await Promise.all([
+        fetchNordPoolUmmIncidents(fetch, controller.signal),
+        fetchStatnettFrequency(fetch, controller.signal).catch(() => null),
+        fetchStatnettOverviewWithFallback(fetch, controller.signal).catch(() => null),
+      ]);
+      const allIncidents = mergeAndSortIncidents({
+        incidents: rawIncidents,
+        frequency: freq,
+        overview: statnett,
+      });
       const filtered = allIncidents.filter((inc) => {
         if (country !== "Nordic & Baltic" && inc.country !== country) return false;
         if (win.range === "Custom" && inc.startIso && inc.stopIso) {
@@ -372,6 +402,7 @@ export async function GET(request: Request) {
 
       const hasVariation = timelineVals.some((v) => v > 0);
       const pathVals = hasVariation ? timelineVals : filtered.map((i) => i.impactMw);
+      const incYBounds = computeCurveBounds(pathVals, { floorZero: true });
       const axisTicks = hasVariation ? pickAxisTicks(timelineLabels, 5) : filtered.slice(0, 5).map((i) => i.area);
 
       return NextResponse.json(
@@ -389,7 +420,16 @@ export async function GET(request: Request) {
           trendLabel: `Active REMIT unavailable capacity (${win.bucketResolution})`,
           breakdownTitle: "Active REMIT UMM notices",
           unitLabel: "MW",
-          primaryPath: buildSvgCurvePath(pathVals, { width: 800, height: 188, padY: 40 }),
+          yAxisLabel: "Unavailable",
+          minValue: incYBounds.min,
+          maxValue: incYBounds.max,
+          primaryPath: buildSvgCurvePath(pathVals, {
+            width: 800,
+            height: 188,
+            padY: 40,
+            min: incYBounds.min,
+            max: incYBounds.max,
+          }),
           ticks: axisTicks,
           breakdown,
         },
@@ -484,6 +524,7 @@ export async function GET(request: Request) {
 
     const fallbackVals = [reserveMarginPct, 100 - windSpreadPct, hydroPct, Math.max(20, 100 - freqDevMHz / 2)];
     const riskVals = bucketedMargin.length > 0 ? bucketedMargin.map((b) => b.value) : fallbackVals;
+    const riskYBounds = computeCurveBounds(riskVals, { floorZero: true });
     const riskTicks =
       bucketedMargin.length > 0
         ? pickAxisTicks(bucketedMargin.map((b) => b.label), 5)
@@ -507,7 +548,16 @@ export async function GET(request: Request) {
             : "System adequacy & operational telemetry indicators",
         breakdownTitle: "Live risk indicators",
         unitLabel: "%",
-        primaryPath: buildSvgCurvePath(riskVals, { width: 800, height: 188, padY: 40 }),
+        yAxisLabel: "Margin",
+        minValue: riskYBounds.min,
+        maxValue: riskYBounds.max,
+        primaryPath: buildSvgCurvePath(riskVals, {
+          width: 800,
+          height: 188,
+          padY: 40,
+          min: riskYBounds.min,
+          max: riskYBounds.max,
+        }),
         ticks: riskTicks,
         breakdown: riskBreakdown,
       },

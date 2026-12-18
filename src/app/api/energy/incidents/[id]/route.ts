@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { buildSystemTelemetryIncidents } from "@/lib/grid-notices";
 import {
   describeIncidentAreaImpact,
   getIncidentGeoAnchor,
@@ -8,6 +9,7 @@ import {
 import {
   fetchEnergyChartsInstalled,
   fetchNordPoolUmmIncidentById,
+  fetchStatnettFrequency,
   fetchStatnettOverviewWithFallback,
 } from "@/lib/providers/nordic-live";
 
@@ -37,7 +39,24 @@ export async function GET(
   const timeout = setTimeout(() => controller.abort(), 12_000);
 
   try {
-    const incident = await fetchNordPoolUmmIncidentById(safeId, fetch, controller.signal);
+    const isSyntheticSystemId =
+      safeId === "statnett-frequency-excursion" || safeId === "regional-import-tightness";
+
+    const [ummIncident, statnett, frequency] = await Promise.all([
+      isSyntheticSystemId
+        ? Promise.resolve(null)
+        : fetchNordPoolUmmIncidentById(safeId, fetch, controller.signal),
+      fetchStatnettOverviewWithFallback(fetch, controller.signal).catch(() => null),
+      isSyntheticSystemId
+        ? fetchStatnettFrequency(fetch, controller.signal).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const syntheticMatch = isSyntheticSystemId
+      ? buildSystemTelemetryIncidents({ frequency, overview: statnett }).find((i) => i.id === safeId) ?? null
+      : null;
+    const incident = syntheticMatch ?? ummIncident;
+
     if (!incident) {
       return NextResponse.json(
         { status: "not_found", dataStatus: "unavailable", reason: "REMIT UMM message not found" },
@@ -46,10 +65,7 @@ export async function GET(
     }
 
     const ecCode = EC_COUNTRY_CODE[incident.country] ?? "se";
-    const [statnett, installed] = await Promise.all([
-      fetchStatnettOverviewWithFallback(fetch, controller.signal).catch(() => null),
-      fetchEnergyChartsInstalled(ecCode, fetch, controller.signal).catch(() => null),
-    ]);
+    const installed = await fetchEnergyChartsInstalled(ecCode, fetch, controller.signal).catch(() => null);
 
     const areaKey =
       statnett && statnett.countries[incident.country]

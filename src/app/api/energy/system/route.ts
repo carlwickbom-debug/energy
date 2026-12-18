@@ -7,10 +7,13 @@ import {
   fetchEnergyChartsFlows,
   fetchEnergyChartsPower,
   fetchNordPoolUmmIncidents,
+  fetchStatnettFrequency,
   fetchStatnettOverviewWithFallback,
   type EnerginetRealtimeRecord,
   type EnergyChartsPowerResult,
 } from "@/lib/providers/nordic-live";
+import { computeCurveBounds } from "@/lib/chart-axis";
+import { mergeAndSortIncidents } from "@/lib/grid-notices";
 import {
   CORRIDOR_METADATA,
   getInterconnectorUtilizationPct,
@@ -199,10 +202,11 @@ export async function GET(request: Request) {
     const ecCode = EC_COUNTRY_CODE[country];
     const [
       statnett,
+      freq,
       dkRealtime,
       dkProdex,
       zonePrices,
-      incidents,
+      rawIncidents,
       seFlows,
       noFlows,
       fiFlows,
@@ -213,6 +217,7 @@ export async function GET(request: Request) {
       targetPower,
     ] = await Promise.all([
       fetchStatnettOverviewWithFallback(fetch, controller.signal),
+      fetchStatnettFrequency(fetch, controller.signal).catch(() => null),
       fetchEnerginetRealtime(fetch, controller.signal, range === "1H" ? 120 : 1440).catch(
         () => [] as EnerginetRealtimeRecord[],
       ),
@@ -238,6 +243,12 @@ export async function GET(request: Request) {
         ? fetchEnergyChartsPower(ecCode, fetch, controller.signal, powerWin).catch(() => null)
         : Promise.resolve(null),
     ]);
+
+    const incidents = mergeAndSortIncidents({
+      incidents: rawIncidents,
+      frequency: freq,
+      overview: statnett,
+    });
 
     const countrySnapshot = statnett.countries[country] ?? statnett.countries["Nordic & Baltic"];
     if (!countrySnapshot || countrySnapshot.generationMw <= 0) {
@@ -381,8 +392,7 @@ export async function GET(request: Request) {
         : 0;
 
     const allCurveVals = [...genSeries, ...loadSeries];
-    const minCurve = Math.min(...allCurveVals);
-    const maxCurve = Math.max(...allCurveVals);
+    const { min: minCurve, max: maxCurve } = computeCurveBounds(allCurveVals);
     const generationPath = buildSvgCurvePath(genSeries, {
       width: 800,
       height: 192,
@@ -638,6 +648,8 @@ export async function GET(request: Request) {
           generationPath,
           consumptionPath,
           ticks: xTicks,
+          minMw: Math.round(minCurve),
+          maxMw: Math.round(maxCurve),
         },
         se3SpotEur: zonePrices.SE3 ?? null,
         zonePrices,

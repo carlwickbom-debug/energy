@@ -6,6 +6,7 @@ import { ArrowUpRight, ExternalLink, MapPin, Search } from "lucide-react";
 import { AnalyticalFilterBar, useAnalyticalFilters } from "@/components/analytical-filter-bar";
 import { IncidentLocationMap } from "@/components/incident-location-map";
 import type { SystemIncident } from "@/lib/incidents";
+import { buildYAxisTicks, formatPowerAxisTick } from "@/lib/chart-axis";
 import {
   buildIncidentImpactSummary,
   buildIncidentTimeline,
@@ -124,6 +125,19 @@ export function IncidentsDashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
   const [activePointIdx, setActivePointIdx] = useState<number | null>(null);
+
+  useEffect(() => {
+    const syncHighlightFromUrl = () => {
+      const sp = new URLSearchParams(window.location.search);
+      const targetId = sp.get("highlight") || sp.get("incident");
+      if (targetId) {
+        setSelectedIncidentId(targetId);
+      }
+    };
+    syncHighlightFromUrl();
+    window.addEventListener("popstate", syncHighlightFromUrl);
+    return () => window.removeEventListener("popstate", syncHighlightFromUrl);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -312,11 +326,13 @@ export function IncidentsDashboard() {
   const isLive = feedState === "live" && Boolean(payload);
   const resolutionLabel = `${granularity.charAt(0).toUpperCase()}${granularity.slice(1)} · ${startDate} to ${endDate}`;
 
-  const yTicks = [
-    formatCapacity(maxSeriesMw, unit),
-    formatCapacity(maxSeriesMw * 0.5, unit),
-    `0 ${unit}`,
-  ];
+  const yTicks = useMemo(
+    () =>
+      buildYAxisTicks(0, maxSeriesMw, 4, (val) =>
+        formatPowerAxisTick(val, unit, maxSeriesMw),
+      ),
+    [maxSeriesMw, unit],
+  );
 
   return (
     <main className="analytical-shell">
@@ -467,10 +483,13 @@ export function IncidentsDashboard() {
         </div>
 
         <div className="inc-chart-frame">
-          <div className="inc-y-axis tabular-nums" aria-hidden="true">
-            {yTicks.map((tick) => (
-              <span key={tick}>{tick}</span>
-            ))}
+          <div className="inc-y-axis tabular-nums" aria-label={`Unavailable capacity axis (${unit})`}>
+            <span className="chart-axis-title">Unavail. ({unit})</span>
+            <div className="chart-axis-ticks">
+              {yTicks.map((tick, idx) => (
+                <span key={`${tick}-${idx}`}>{tick}</span>
+              ))}
+            </div>
           </div>
 
           <div

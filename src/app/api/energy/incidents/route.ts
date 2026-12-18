@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { SystemIncident } from "@/lib/incidents";
+import { mergeAndSortIncidents } from "@/lib/grid-notices";
 import {
   buildIncidentImpactSummary,
   buildIncidentTimeline,
@@ -7,12 +8,14 @@ import {
   doesIncidentMatchCountry,
   getIncidentGeoAnchor,
   getIncidentTimingStatus,
+  sortIncidentsByPriority,
   type AreaTelemetryContext,
 } from "@/lib/incidents-analytics";
 import { isSupportedCountry } from "@/lib/providers/coverage";
 import {
   fetchEnergyChartsInstalled,
   fetchNordPoolUmmIncidents,
+  fetchStatnettFrequency,
   fetchStatnettOverviewWithFallback,
 } from "@/lib/providers/nordic-live";
 import { resolveTimeWindow } from "@/lib/time-granularity";
@@ -67,9 +70,10 @@ export async function GET(request: Request) {
       new Promise<Array<null>>((resolve) => setTimeout(() => resolve([]), 3_500)),
     ]);
 
-    const [allIncidents, statnett, installedResults] = await Promise.all([
+    const [ummIncidents, statnett, frequency, installedResults] = await Promise.all([
       fetchNordPoolUmmIncidents(fetch, controller.signal),
       fetchStatnettOverviewWithFallback(fetch, controller.signal).catch(() => null),
+      fetchStatnettFrequency(fetch, controller.signal).catch(() => null),
       boundedInstalled,
     ]);
 
@@ -87,19 +91,29 @@ export async function GET(request: Request) {
       installedCapacityMw: Math.round(installedCapacityMw),
     };
 
-    const filtered: SystemIncident[] = allIncidents.filter((inc) => {
-      if (!doesIncidentMatchCountry(inc, country)) return false;
-      if (win.range === "Custom" && inc.startIso && inc.stopIso) {
-        const s = Date.parse(inc.startIso);
-        const e = Date.parse(inc.stopIso);
-        if (!Number.isNaN(s) && !Number.isNaN(e)) {
-          return s <= win.endMs && e >= win.startMs;
-        }
-      }
-      return true;
+    const nowMs = Date.now();
+    const allIncidents = mergeAndSortIncidents({
+      incidents: ummIncidents,
+      frequency,
+      overview: statnett,
+      nowMs,
     });
 
-    const nowMs = Date.now();
+    const filtered: SystemIncident[] = sortIncidentsByPriority(
+      allIncidents.filter((inc) => {
+        if (!doesIncidentMatchCountry(inc, country)) return false;
+        if (win.range === "Custom" && inc.startIso && inc.stopIso) {
+          const s = Date.parse(inc.startIso);
+          const e = Date.parse(inc.stopIso);
+          if (!Number.isNaN(s) && !Number.isNaN(e)) {
+            return s <= win.endMs && e >= win.startMs;
+          }
+        }
+        return true;
+      }),
+      nowMs,
+    );
+
     const summary = buildIncidentImpactSummary(filtered, areaContext, nowMs);
     const timeline = buildIncidentTimeline(filtered, win, areaContext.liveGenerationMw);
 

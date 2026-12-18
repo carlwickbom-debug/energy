@@ -353,8 +353,18 @@ export function GridSecurityTicker() {
               href={selectedNotice.href}
               onClick={() => setSelectedNoticeId(null)}
             >
-              Open {selectedNotice.href.includes("risk") ? "Risk Dashboard" : "Incidents"}
+              Open Incidents
             </Link>
+            {(selectedNotice.category === "Frequency Excursion" ||
+              selectedNotice.category === "System Adequacy") && (
+              <Link
+                className="ticker-action-link"
+                href="/dashboards/risk"
+                onClick={() => setSelectedNoticeId(null)}
+              >
+                Risk view
+              </Link>
+            )}
             <button
               type="button"
               className="ticker-icon-btn"

@@ -1,8 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, X } from "lucide-react";
+import {
+  buildYAxisTicks,
+  formatPercentAxisTick,
+  formatPowerAxisTick,
+} from "@/lib/chart-axis";
 import {
   AnalyticalFilterBar,
   useAnalyticalFilters,
@@ -27,6 +32,9 @@ interface HydroPayload {
   latestDate: string;
   trendSubtitle?: string;
   trendTitle?: string;
+  unitLabel?: "%" | "MW";
+  minValue?: number;
+  maxValue?: number;
   kpis: {
     reservoirFillPct: number;
     storedGwh: number;
@@ -74,6 +82,7 @@ export function HydroStorage() {
 
   const [hydroData, setHydroData] = useState<HydroPayload | null>(null);
   const [feedState, setFeedState] = useState<"loading" | "live" | "unavailable">("loading");
+  const [powerUnit, setPowerUnit] = useState<"MW" | "GW">("MW");
   const [selectedWidget, setSelectedWidget] = useState<HydroWidgetId | null>(null);
 
   useEffect(() => {
@@ -115,6 +124,27 @@ export function HydroStorage() {
 
   const resolutionLabel = `${granularity.charAt(0).toUpperCase()}${granularity.slice(1)} · ${startDate} to ${endDate}`;
   const isLive = feedState === "live" && Boolean(hydroData);
+
+  const hydroUnitLabel =
+    hydroData?.unitLabel === "MW" ? powerUnit : (hydroData?.unitLabel ?? "%");
+
+  const hydroYTicks = useMemo(() => {
+    if (!hydroData || typeof hydroData.minValue !== "number" || typeof hydroData.maxValue !== "number") {
+      return hydroUnitLabel === "%" ? ["100%", "67%", "33%", "0%"] : ["—", "—", "—", "—"];
+    }
+    const min = hydroData.minValue;
+    const max = hydroData.maxValue;
+    const span = Math.max(1, max - min);
+    if (hydroUnitLabel === "%") {
+      return buildYAxisTicks(min, max, 4, formatPercentAxisTick);
+    }
+    return buildYAxisTicks(min, max, 4, (val) =>
+      formatPowerAxisTick(val, hydroUnitLabel, span),
+    );
+  }, [hydroData, hydroUnitLabel]);
+
+  const hydroYAxisTitle =
+    hydroUnitLabel === "%" ? "Fill (%)" : `Hydro (${hydroUnitLabel})`;
 
   const toggleWidget = (id: HydroWidgetId) => {
     setSelectedWidget((curr) => (curr === id ? null : id));
@@ -273,15 +303,34 @@ export function HydroStorage() {
               <p>{hydroData?.trendSubtitle ?? "RESERVOIRS · 24-WEEK NVE SERIES"}</p>
               <h2>{hydroData?.trendTitle ?? "Reservoir fill trend"}</h2>
             </div>
+            {hydroData?.unitLabel === "MW" && (
+              <button
+                type="button"
+                aria-label="Chart unit"
+                onClick={() => setPowerUnit((u) => (u === "MW" ? "GW" : "MW"))}
+              >
+                {powerUnit} <ChevronDown size={14} />
+              </button>
+            )}
           </header>
-          <div className="analytical-chart">
-            <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`Reservoir ${granularity} fill trend`}>
-              {hydroData?.trendPath && <path d={hydroData.trendPath} fill="none" stroke="#55a9d6" strokeWidth="4" />}
-            </svg>
-            <div className="analytical-axis">
-              {(hydroData?.ticks ?? ["Syncing", "NVE", "history"]).map((tick, index) => (
-                <span key={`${tick}-${index}`}>{tick}</span>
-              ))}
+          <div className="analytical-chart-frame">
+            <div className="chart-y-axis tabular-nums" aria-label={hydroYAxisTitle}>
+              <span className="chart-axis-title">{hydroYAxisTitle}</span>
+              <div className="chart-axis-ticks">
+                {hydroYTicks.map((tick, idx) => (
+                  <span key={`${tick}-${idx}`}>{tick}</span>
+                ))}
+              </div>
+            </div>
+            <div className="analytical-chart">
+              <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`Reservoir ${granularity} fill trend`}>
+                {hydroData?.trendPath && <path d={hydroData.trendPath} fill="none" stroke="#55a9d6" strokeWidth="4" />}
+              </svg>
+              <div className="analytical-axis">
+                {(hydroData?.ticks ?? ["Syncing", "NVE", "history"]).map((tick, index) => (
+                  <span key={`${tick}-${index}`}>{tick}</span>
+                ))}
+              </div>
             </div>
           </div>
           {hydroData?.areas && hydroData.areas.length > 0 && (

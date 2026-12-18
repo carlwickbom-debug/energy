@@ -422,10 +422,13 @@ export function WeatherForecast() {
             </div>
 
             <div className={`weather-chart-stage ${showOverlay ? "has-right-axis" : ""}`}>
-              <div className="weather-yaxis" aria-hidden="true">
-                {primaryScale.ticks.map((tick, idx) => (
-                  <span key={`${tick}-${idx}`}>{formatMetricValue(tick, descriptor.unit)}</span>
-                ))}
+              <div className="weather-yaxis tabular-nums" aria-label={`${descriptor.shortLabel} axis (${descriptor.unit})`}>
+                <span className="weather-yaxis-title">{descriptor.shortLabel} ({descriptor.unit})</span>
+                <div className="chart-axis-ticks">
+                  {primaryScale.ticks.map((tick, idx) => (
+                    <span key={`${tick}-${idx}`}>{formatMetricValue(tick, descriptor.unit)}</span>
+                  ))}
+                </div>
               </div>
 
               <div className="weather-plot-column">
@@ -564,10 +567,13 @@ export function WeatherForecast() {
               </div>
 
               {showOverlay && (
-                <div className="weather-yaxis is-right" aria-hidden="true">
-                  {overlayScale.ticks.map((tick, idx) => (
-                    <span key={`ov-${tick}-${idx}`}>{formatMetricValue(tick, descriptor.overlayUnit)}</span>
-                  ))}
+                <div className="weather-yaxis is-right tabular-nums" aria-label={`${descriptor.overlayLabel} axis (${descriptor.overlayUnit})`}>
+                  <span className="weather-yaxis-title">{descriptor.overlayLabel} ({descriptor.overlayUnit})</span>
+                  <div className="chart-axis-ticks">
+                    {overlayScale.ticks.map((tick, idx) => (
+                      <span key={`ov-${tick}-${idx}`}>{formatMetricValue(tick, descriptor.overlayUnit)}</span>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>

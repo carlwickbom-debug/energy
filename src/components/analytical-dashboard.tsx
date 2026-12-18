@@ -3,6 +3,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, X } from "lucide-react";
 import {
+  buildYAxisTicks,
+  formatPercentAxisTick,
+  formatPowerAxisTick,
+} from "@/lib/chart-axis";
+import {
   AnalyticalFilterBar,
   useAnalyticalFilters,
 } from "./analytical-filter-bar";
@@ -23,6 +28,9 @@ interface AnalyticsPayload {
   trendLabel: string;
   breakdownTitle: string;
   unitLabel: string;
+  yAxisLabel?: string;
+  minValue?: number;
+  maxValue?: number;
   primaryPath: string;
   ticks: string[];
   breakdown: BreakdownEntry[];
@@ -107,6 +115,27 @@ export function AnalyticalDashboard({ title, eyebrow }: { title: string; eyebrow
   const unitLabel = selectedUnit ?? payload?.unitLabel ?? "MW";
   const resolutionLabel = `${granularity.charAt(0).toUpperCase()}${granularity.slice(1)} · ${startDate} to ${endDate}`;
   const isLive = feedState === "live" && Boolean(payload);
+
+  const yTicks = useMemo(() => {
+    if (
+      typeof payload?.minValue !== "number" ||
+      typeof payload?.maxValue !== "number" ||
+      !Number.isFinite(payload.minValue) ||
+      !Number.isFinite(payload.maxValue)
+    ) {
+      return ["—", "—", "—", "—"];
+    }
+    const min = payload.minValue;
+    const max = payload.maxValue;
+    const span = Math.max(1, max - min);
+    if (unitLabel === "%") {
+      return buildYAxisTicks(min, max, 4, formatPercentAxisTick);
+    }
+    const powerUnit = unitLabel === "GW" ? "GW" : "MW";
+    return buildYAxisTicks(min, max, 4, (val) => formatPowerAxisTick(val, powerUnit, span));
+  }, [payload?.maxValue, payload?.minValue, unitLabel]);
+
+  const yAxisTitle = `${payload?.yAxisLabel ?? "Value"} (${unitLabel})`;
 
   const kpiCards = payload?.kpis ?? [
     ["Primary indicator", "—"],
@@ -241,16 +270,26 @@ export function AnalyticalDashboard({ title, eyebrow }: { title: string; eyebrow
               {unitLabel} <ChevronDown size={14} />
             </button>
           </header>
-          <div className="analytical-chart">
-            <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`${title} ${granularity} trend`}>
-              {payload?.primaryPath && (
-                <path d={payload.primaryPath} fill="none" stroke="#77bdf4" strokeWidth="4" />
-              )}
-            </svg>
-            <div className="analytical-axis">
-              {(payload?.ticks && payload.ticks.length > 0 ? payload.ticks : ["Syncing", "telemetry"]).map((tick, index) => (
-                <span key={`${tick}-${index}`}>{tick}</span>
-              ))}
+          <div className="analytical-chart-frame">
+            <div className="chart-y-axis tabular-nums" aria-label={yAxisTitle}>
+              <span className="chart-axis-title">{yAxisTitle}</span>
+              <div className="chart-axis-ticks">
+                {yTicks.map((tick, idx) => (
+                  <span key={`${tick}-${idx}`}>{tick}</span>
+                ))}
+              </div>
+            </div>
+            <div className="analytical-chart">
+              <svg viewBox="0 0 800 220" preserveAspectRatio="none" role="img" aria-label={`${title} ${granularity} trend`}>
+                {payload?.primaryPath && (
+                  <path d={payload.primaryPath} fill="none" stroke="#77bdf4" strokeWidth="4" />
+                )}
+              </svg>
+              <div className="analytical-axis">
+                {(payload?.ticks && payload.ticks.length > 0 ? payload.ticks : ["Syncing", "telemetry"]).map((tick, index) => (
+                  <span key={`${tick}-${index}`}>{tick}</span>
+                ))}
+              </div>
             </div>
           </div>
         </article>

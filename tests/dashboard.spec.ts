@@ -17,6 +17,8 @@ test("energy overview loads live telemetry, arrow inspector, and live REMIT UMM 
   const nslInspector = page.getByRole("region", { name: /interconnector details for NO2–GB/i });
   await expect(nslInspector).toBeVisible();
   await expect(nslInspector.locator(".inspector-explanation")).toContainText(/North Sea Link/i);
+  await expect(nslInspector.locator(".inspector-y-axis")).toContainText(/Flow \((MW|GW)\)/);
+  await expect(nslInspector.locator(".inspector-y-axis .chart-axis-ticks span")).toHaveCount(3);
   await expect(nslInspector.getByRole("progressbar", { name: /capacity utilization/i })).toBeVisible();
   await page.getByRole("button", { name: "7D history" }).click();
   await expect(page.getByRole("button", { name: "7D history" })).toHaveAttribute("aria-pressed", "true");
@@ -42,8 +44,22 @@ test("energy overview loads live telemetry, arrow inspector, and live REMIT UMM 
   await expect(zoneInspector).toBeVisible();
   await expect(zoneInspector.locator(".inspector-explanation")).toContainText(/€\/MWh/);
   await expect(zoneInspector.getByRole("img", { name: /SE3 24-hour spot price curve/i })).toBeVisible({ timeout: 15_000 });
+  await expect(zoneInspector.locator(".inspector-y-axis")).toContainText(/Spot \(€\/MWh\)/);
+  await expect(zoneInspector.locator(".inspector-y-axis .chart-axis-ticks span")).toHaveCount(3);
   await page.getByRole("button", { name: /close zone price details/i }).click();
   await expect(zoneInspector).not.toBeVisible();
+
+  // Overview main curve shows explicit Y-axis label and 4 gradings
+  await expect(page.locator(".y-axis-col .chart-axis-title")).toContainText(/Power \((MW|GW)\)/);
+  await expect(page.locator(".y-axis-col .chart-axis-ticks span")).toHaveCount(4);
+
+  // Overview source mix items are clickable and open inline production details + deep link
+  const mixButton = page.locator(".mix-list .mix-item-btn").first();
+  await expect(mixButton).toBeVisible();
+  await mixButton.click();
+  const mixDetailCard = page.locator(".mix-detail-card");
+  await expect(mixDetailCard).toBeVisible();
+  await expect(mixDetailCard.getByRole("link", { name: /Inspect .* in Generation dashboard/i })).toBeVisible();
 
   // Map zoom controls expand/reset the regional map cleanly
   await expect(page.getByRole("button", { name: "Zoom in map" })).toBeVisible();
@@ -86,42 +102,56 @@ test("sidebar, settings data health, and live market/weather routes work end-to-
   await expect(page.getByRole("heading", { name: "Weather & Renewable Forecasts" })).toBeVisible();
 });
 
-test("all analytical dashboards load live feeds with zero mock labels", async ({ page }) => {
+test("all analytical dashboards load live feeds with Y-axis labels and zero mock labels", async ({ page }) => {
   test.setTimeout(60_000);
   await page.goto("/dashboards/generation");
   await expect(page.getByRole("heading", { name: "Generation & Production" })).toBeVisible();
   await expect(page.locator(".telemetry-banner > span")).toHaveText("Live telemetry", { timeout: 15_000 });
+  await expect(page.locator(".chart-y-axis .chart-axis-title")).toContainText(/Power \((MW|GW)\)/);
+  await expect(page.locator(".chart-y-axis .chart-axis-ticks span")).toHaveCount(4);
   await expect(page.getByText(/mock/i)).toHaveCount(0);
 
   await page.goto("/dashboards/consumption");
   await expect(page.getByRole("heading", { name: "Consumption & Demand" })).toBeVisible();
   await expect(page.locator(".telemetry-banner > span")).toHaveText("Live telemetry", { timeout: 15_000 });
+  await expect(page.locator(".chart-y-axis .chart-axis-title")).toContainText(/Demand \((MW|GW)\)/);
+  await expect(page.locator(".chart-y-axis .chart-axis-ticks span")).toHaveCount(4);
   await expect(page.getByText(/mock/i)).toHaveCount(0);
 
   await page.goto("/dashboards/hydro");
   await expect(page.getByRole("heading", { name: "Hydro & Storage" })).toBeVisible();
   await expect(page.locator(".telemetry-banner > span")).toHaveText("Live NVE & Statnett", { timeout: 15_000 });
   await expect(page.getByText(/NO1 · Østlandet/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".chart-y-axis .chart-axis-title")).toBeVisible();
+  await expect(page.locator(".chart-y-axis .chart-axis-ticks span")).toHaveCount(4);
   await expect(page.getByText(/mock/i)).toHaveCount(0);
 
   await page.goto("/dashboards/grid");
   await expect(page.getByRole("heading", { name: "Grid & Interconnectors" })).toBeVisible();
   await expect(page.locator(".telemetry-banner > span")).toHaveText("Live telemetry", { timeout: 15_000 });
+  await expect(page.locator(".chart-y-axis .chart-axis-title")).toBeVisible();
+  await expect(page.locator(".chart-y-axis .chart-axis-ticks span")).toHaveCount(4);
   await expect(page.getByText(/mock/i)).toHaveCount(0);
 
   await page.goto("/dashboards/assets");
   await expect(page.getByRole("heading", { name: "Infrastructure & Assets" })).toBeVisible();
   await expect(page.locator(".telemetry-banner > span")).toHaveText("Live telemetry", { timeout: 15_000 });
+  await expect(page.locator(".chart-y-axis .chart-axis-title")).toBeVisible();
+  await expect(page.locator(".chart-y-axis .chart-axis-ticks span")).toHaveCount(4);
   await expect(page.getByText(/mock/i)).toHaveCount(0);
 
   await page.goto("/dashboards/incidents");
   await expect(page.getByRole("heading", { name: "Energy Incidents & System Disruptions" })).toBeVisible();
   await expect(page.locator(".telemetry-banner > span")).toHaveText("Live telemetry", { timeout: 15_000 });
+  await expect(page.locator(".inc-y-axis .chart-axis-title")).toContainText(/Unavail\. \((MW|GW)\)/);
+  await expect(page.locator(".inc-y-axis .chart-axis-ticks span")).toHaveCount(4);
   await expect(page.getByText(/mock/i)).toHaveCount(0);
 
   await page.goto("/dashboards/risk");
   await expect(page.getByRole("heading", { name: "System Analysis & Risk" })).toBeVisible();
   await expect(page.locator(".telemetry-banner > span")).toHaveText("Live telemetry", { timeout: 15_000 });
+  await expect(page.locator(".chart-y-axis .chart-axis-title")).toBeVisible();
+  await expect(page.locator(".chart-y-axis .chart-axis-ticks span")).toHaveCount(4);
   await expect(page.getByText(/mock/i)).toHaveCount(0);
 });
 
@@ -207,6 +237,8 @@ test("markets, weather, and custom date picker granularities work cleanly", asyn
   // Markets — 15-min, Hourly, Daily, 18 zones, region filters & clickable KPI/corridor widgets
   await page.goto("/dashboards/markets");
   await expect(page.getByText("All bidding zones live comparison")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator(".price-y-axis .chart-axis-title")).toHaveText("Spot (€/MWh)");
+  await expect(page.locator(".price-y-axis .price-y-ticks span")).toHaveCount(3);
   expect(await page.locator(".price-bars i").count()).toBeGreaterThanOrEqual(48);
   await page.locator(".market-kpi-card", { hasText: "18-zone regional spread" }).click();
   await expect(page.getByRole("region", { name: "Market insight detail" })).toBeVisible();
@@ -229,6 +261,8 @@ test("markets, weather, and custom date picker granularities work cleanly", asyn
   await page.goto("/dashboards/weather");
   await expect(page.getByRole("heading", { name: "Weather & Renewable Forecasts" })).toBeVisible();
   await expect(page.locator(".analytical-chart svg path").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".weather-yaxis-title").first()).toBeVisible();
+  await expect(page.locator(".weather-yaxis .chart-axis-ticks span").first()).toBeVisible();
   await expect(page.locator(".weather-kpi-grid button")).toHaveCount(5);
   await expect(page.locator(".weather-energy-grid button")).toHaveCount(4);
   await expect(page.locator(".weather-readout-grid strong")).toHaveCount(8);
@@ -311,6 +345,99 @@ test("incidents dashboard shows production/distribution KPIs, contextual chart, 
     await expect(page.getByRole("region", { name: "Nordic and Baltic incident map" })).toBeVisible();
   }
 });
+
+test("price & consumption correlations dashboard displays historical/predicted charts and time-scaled 18-zone map", async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Dashboards" }).getByRole("link", { name: "Correlations" }).click();
+
+  await expect(page.getByRole("heading", { name: "Price & Load Correlations" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("LIVE TELEMETRY")).toBeVisible({ timeout: 30_000 });
+
+  // Historical + Predicted timeline graph + scatter toggle + KPI click + Y/X axis labels
+  await expect(page.getByRole("application", { name: /Interactive historical and predicted spot price vs consumption chart/i })).toBeVisible();
+  await expect(page.locator(".weather-yaxis-title").first()).toHaveText("Spot (€/MWh)");
+  await expect(page.locator(".weather-yaxis.is-right .weather-yaxis-title")).toContainText(/Load \((MW|GW)\)/);
+  await expect(page.locator(".weather-yaxis .chart-axis-ticks span")).toHaveCount(8);
+  await expect(page.locator(".corr-kpi-grid .market-kpi-card")).toHaveCount(4);
+  await page.locator(".corr-kpi-grid .market-kpi-card").first().click();
+  await expect(page.getByRole("region", { name: "Correlation metric insight" })).toBeVisible();
+
+  await page.getByRole("button", { name: /Elasticity Scatter/i }).click();
+  await expect(page.locator(".corr-scatter-dot").first()).toBeVisible();
+  await expect(page.locator(".corr-scatter-stage .weather-yaxis-title")).toHaveText("Spot (€/MWh)");
+  await expect(page.locator(".corr-scatter-xtitle")).toContainText(/Consumption \((MW|GW)\)/);
+  await page.getByRole("button", { name: /Timeline \(Historical \+ Predicted\)/i }).click();
+
+  // 18-zone correlation map + choropleth regions + stepping backward & forward on the time scale
+  await expect(page.locator("[data-corr-zone='SE3']")).toBeVisible();
+  await expect(page.locator("[data-corr-zone='GB']")).toBeVisible();
+  await expect(page.locator("[data-corr-region='SE3']")).toBeVisible();
+  await expect(page.locator("[data-corr-region='DK1']")).toBeVisible();
+  await expect(page.getByTestId("corr-slice-phase")).toHaveText("Current (Now)");
+
+  await page.getByRole("button", { name: "Step time scale backward" }).click();
+  await expect(page.getByTestId("corr-slice-phase")).toHaveText("Historical Window");
+  await expect(page.locator(".corr-legend-slice")).toBeVisible();
+
+  const rangeSlider = page.getByRole("slider", { name: "Correlation map time scale" });
+  const maxVal = await rangeSlider.getAttribute("max");
+  expect(Number(maxVal)).toBeGreaterThan(2);
+  await rangeSlider.fill(String(maxVal));
+  await expect(page.getByTestId("corr-slice-phase")).toHaveText("Predicted Horizon");
+
+  // Click another zone on the map and confirm chart updates
+  await page.locator("[data-corr-zone='NO2']").click({ force: true });
+  await expect(page.getByRole("heading", { name: /NO2 · .* Spot Price vs\. Consumption/i })).toBeVisible();
+
+  // Switch longer time spans (7D and 30D) and ensure graph remains populated across zones
+  await page.getByRole("button", { name: "7D", exact: true }).click();
+  await expect(page.getByRole("button", { name: "7D", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".corr-sync-banner")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByRole("application", { name: /Interactive historical and predicted spot price vs consumption chart/i })).toBeVisible();
+
+  await page.getByRole("button", { name: "30D", exact: true }).click();
+  await expect(page.getByRole("button", { name: "30D", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".corr-sync-banner")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByRole("application", { name: /Interactive historical and predicted spot price vs consumption chart/i })).toBeVisible();
+
+  // Verify GB & DK1 retain populated chart curves on 30D
+  await page.getByRole("combobox", { name: "Correlation bidding zone" }).selectOption("GB");
+  await expect(page.locator(".corr-empty-chart")).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Correlation bidding zone" }).selectOption("DK1");
+  await expect(page.locator(".corr-empty-chart")).toHaveCount(0);
+});
+
+test("top banner notices match incidents feed and Overview source mix navigates to generation fuel detail", async ({ page, request }) => {
+  test.setTimeout(60_000);
+  // 1. API parity: every notice ID in /api/energy/notices appears in /api/energy/incidents
+  const [noticesRes, incidentsRes] = await Promise.all([
+    request.get("/api/energy/notices"),
+    request.get("/api/energy/incidents"),
+  ]);
+  expect(noticesRes.ok()).toBe(true);
+  expect(incidentsRes.ok()).toBe(true);
+  const noticesBody = (await noticesRes.json()) as { notices: Array<{ id: string }> };
+  const incidentsBody = (await incidentsRes.json()) as { incidents: Array<{ id: string }> };
+  const incidentIds = new Set(incidentsBody.incidents.map((item) => item.id));
+  for (const notice of noticesBody.notices) {
+    expect(incidentIds.has(notice.id)).toBe(true);
+  }
+
+  // 2. Overview source mix drilldown -> Generation dashboard pre-selected fuel
+  await page.goto("/");
+  await expect(page.getByText("LIVE TELEMETRY")).toBeVisible({ timeout: 20_000 });
+  const firstMixBtn = page.locator(".mix-list .mix-item-btn").first();
+  await expect(firstMixBtn).toBeVisible();
+  const mixText = (await firstMixBtn.locator("span").innerText()).trim();
+  await firstMixBtn.click();
+  const detailCard = page.locator(".mix-detail-card");
+  await expect(detailCard).toBeVisible();
+  await detailCard.getByRole("link", { name: /Inspect .* in Generation dashboard/i }).click();
+  await expect(page.getByRole("heading", { name: "Generation & Production" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(".analytical-insight-drawer h3")).toContainText(mixText, { timeout: 15_000 });
+});
+
 
 
 
