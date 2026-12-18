@@ -5,6 +5,15 @@ import {
   type EntsoeDataset,
 } from "@/lib/providers/entsoe";
 import {
+  COUNTRY_PRIMARY_ZONE,
+  mapEcFuelCategory,
+  type CountryMixEntry,
+  type GenerationDetailsPayload,
+  type HourlyPriceEntry,
+  type InstalledTechnologyEntry,
+  type RawSubSourceEntry,
+} from "@/lib/generation-analytics";
+import {
   fetchAllLiveZonePrices,
   fetchEnerginetProdexHistory,
   fetchEnerginetRealtime,
@@ -13,6 +22,7 @@ import {
   fetchEnergyChartsInstalled,
   fetchEnergyChartsPower,
   fetchStatnettOverviewWithFallback,
+  fetchZoneHourlyPriceSeries,
   type EnerginetHistoricalSlice,
   type EnergyChartsPowerResult,
 } from "@/lib/providers/nordic-live";
@@ -24,7 +34,9 @@ import {
   type ResolvedTimeWindow,
 } from "@/lib/time-granularity";
 import type { NormalizedPoint } from "@/lib/providers/types";
+import { resolveWithDatabaseCache, withPointValidity } from "@/lib/storage/dashboard-cache";
 import { dataPointRepository, dataPointRepositoryBackend } from "@/lib/storage/repository";
+import { getCachedUmmFeedSnapshot } from "@/lib/storage/umm-feed-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -50,14 +62,7 @@ const EC_INSTALLED_CODE: Record<string, "se" | "no" | "dk" | "fi" | "ee" | "lv" 
 };
 
 function mapEcFuelLabel(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower.includes("hydro")) return "Hydro";
-  if (lower.includes("wind")) return "Wind";
-  if (lower.includes("nuclear")) return "Nuclear";
-  if (lower.includes("solar")) return "Solar";
-  if (lower.includes("biomass")) return "Biomass";
-  if (lower.includes("fossil") || lower.includes("coal") || lower.includes("gas") || lower.includes("oil")) return "Thermal";
-  return "Other";
+  return mapEcFuelCategory(name);
 }
 
 function mergeDkHistories(
@@ -79,7 +84,14 @@ async function fetchPublicLiveDataset(
   country: string,
   win: ResolvedTimeWindow,
   signal: AbortSignal,
-): Promise<{ data: NormalizedPoint[]; source: string; sourceUrl: string; installedCapacityMw?: number }> {
+  includeDetails = false,
+): Promise<{
+  data: NormalizedPoint[];
+  source: string;
+  sourceUrl: string;
+  installedCapacityMw?: number;
+  details?: GenerationDetailsPayload;
+}> {
   const retrievedAt = new Date().toISOString();
   const ecWindow =
     win.spanDays > 1.2 || win.range === "Custom"
@@ -128,23 +140,45 @@ async function fetchPublicLiveDataset(
 
     const rawGrouped: Array<{ timestamp: string; group: string; value: number }> = [];
 
+    const rawSubSourceSeries: Array<{ timestamp: string; group: string; value: number }> = [];
+
     if (country === "Denmark") {
       if (win.spanDays > 1.5 && (dkProdex.length > 0 || dkSettlement.length > 0)) {
         const merged = mergeDkHistories(dkSettlement, dkProdex);
         for (const rec of merged) {
-          if (rec.windMw > 0) rawGrouped.push({ timestamp: rec.timestamp, group: "Wind", value: Math.round(rec.windMw) });
-          if (rec.thermalMw > 0) rawGrouped.push({ timestamp: rec.timestamp, group: "Thermal", value: Math.round(rec.thermalMw) });
-          if (rec.solarMw > 0) rawGrouped.push({ timestamp: rec.timestamp, group: "Solar", value: Math.round(rec.solarMw) });
+          if (rec.windMw > 0) {
+            rawGrouped.push({ timestamp: rec.timestamp, group: "Wind", value: Math.round(rec.windMw) });
+            rawSubSourceSeries.push({ timestamp: rec.timestamp, group: "Wind total", value: Math.round(rec.windMw) });
+          }
+          if (rec.thermalMw > 0) {
+            rawGrouped.push({ timestamp: rec.timestamp, group: "Thermal", value: Math.round(rec.thermalMw) });
+            rawSubSourceSeries.push({ timestamp: rec.timestamp, group: "Central CHP (≥100 MW)", value: Math.round(rec.thermalMw) });
+          }
+          if (rec.solarMw > 0) {
+            rawGrouped.push({ timestamp: rec.timestamp, group: "Solar", value: Math.round(rec.solarMw) });
+            rawSubSourceSeries.push({ timestamp: rec.timestamp, group: "Solar", value: Math.round(rec.solarMw) });
+          }
         }
       } else if (dkRealtime.length > 0) {
         for (const rec of dkRealtime.slice().reverse()) {
           const ts = rec.Minutes1UTC.endsWith("Z") ? rec.Minutes1UTC : `${rec.Minutes1UTC}Z`;
-          const wind = (rec.OffshoreWindPower ?? 0) + (rec.OnshoreWindPower ?? 0);
-          const thermal = (rec.ProductionGe100MW ?? 0) + (rec.ProductionLt100MW ?? 0);
+          const offshore = rec.OffshoreWindPower ?? 0;
+          const onshore = rec.OnshoreWindPower ?? 0;
+          const wind = offshore + onshore;
+          const ge100 = rec.ProductionGe100MW ?? 0;
+          const lt100 = rec.ProductionLt100MW ?? 0;
+          const thermal = ge100 + lt100;
           const solar = rec.SolarPower ?? 0;
           if (wind > 0) rawGrouped.push({ timestamp: ts, group: "Wind", value: Math.round(wind) });
           if (thermal > 0) rawGrouped.push({ timestamp: ts, group: "Thermal", value: Math.round(thermal) });
           if (solar > 0) rawGrouped.push({ timestamp: ts, group: "Solar", value: Math.round(solar) });
+          if (includeDetails) {
+            if (offshore > 0) rawSubSourceSeries.push({ timestamp: ts, group: "Wind offshore", value: Math.round(offshore) });
+            if (onshore > 0) rawSubSourceSeries.push({ timestamp: ts, group: "Wind onshore", value: Math.round(onshore) });
+            if (ge100 > 0) rawSubSourceSeries.push({ timestamp: ts, group: "Central CHP (≥100 MW)", value: Math.round(ge100) });
+            if (lt100 > 0) rawSubSourceSeries.push({ timestamp: ts, group: "Distributed (<100 MW)", value: Math.round(lt100) });
+            if (solar > 0) rawSubSourceSeries.push({ timestamp: ts, group: "Solar", value: Math.round(solar) });
+          }
         }
       }
     } else {
@@ -164,6 +198,7 @@ async function fetchPublicLiveDataset(
 
         for (const ts of commonTimestamps) {
           const bucket = new Map<string, number>();
+          const rawBucket = includeDetails ? new Map<string, number>() : null;
           for (let s = 0; s < validPowers.length; s += 1) {
             const src = validPowers[s];
             const idx = indexMaps[s].get(ts)!;
@@ -172,16 +207,24 @@ async function fetchPublicLiveDataset(
               if (!Number.isFinite(val) || val <= 0) continue;
               const label = mapEcFuelLabel(rawName);
               bucket.set(label, (bucket.get(label) ?? 0) + val * regionalScale);
+              if (rawBucket) {
+                rawBucket.set(rawName, (rawBucket.get(rawName) ?? 0) + val * regionalScale);
+              }
             }
           }
           for (const [group, value] of bucket.entries()) {
             rawGrouped.push({ timestamp: ts, group, value: Math.round(value) });
           }
+          if (rawBucket) {
+            for (const [rawName, value] of rawBucket.entries()) {
+              rawSubSourceSeries.push({ timestamp: ts, group: rawName, value: Math.round(value) });
+            }
+          }
         }
       }
     }
 
-    if (snapshot && (win.range !== "Custom" || includesLiveNow)) {
+    if (snapshot && rawGrouped.length === 0 && (win.range !== "Custom" || includesLiveNow)) {
       const mixEntries: Array<[string, number]> = [
         ["Hydro", snapshot.mix.Hydro],
         ["Wind", snapshot.mix.Wind],
@@ -226,11 +269,113 @@ async function fetchPublicLiveDataset(
       }
     }
 
+    let details: GenerationDetailsPayload | undefined;
+    if (includeDetails) {
+      const primaryZone = COUNTRY_PRIMARY_ZONE[country] ?? "SE3";
+      const [zonePricesRes, hourlyRes, ummRes] = await Promise.allSettled([
+        fetchAllLiveZonePrices(fetch, signal),
+        fetchZoneHourlyPriceSeries(primaryZone, fetch, signal),
+        getCachedUmmFeedSnapshot({ signal }),
+      ]);
+
+      const subBucketed = aggregateGroupedSeries(rawSubSourceSeries, win.bucketResolution, {
+        spanDays: win.spanDays,
+        startMs: genBounds.startMs,
+        endMs: genBounds.endMs,
+      });
+
+      const subNames = new Set<string>();
+      for (const b of subBucketed) {
+        for (const name of Object.keys(b.groups)) subNames.add(name);
+      }
+
+      const subSources: RawSubSourceEntry[] = [];
+      for (const rawName of subNames) {
+        const series = subBucketed.map((b) => ({
+          timestamp: b.timestamp,
+          value: Math.round(b.groups[rawName] ?? 0),
+        }));
+        const vals = series.map((s) => s.value);
+        const latestMw = vals[vals.length - 1] ?? 0;
+        const avgMw = vals.length > 0 ? Math.round(vals.reduce((s, v) => s + v, 0) / vals.length) : 0;
+        const minMw = vals.length > 0 ? Math.min(...vals) : 0;
+        const maxMw = vals.length > 0 ? Math.max(...vals) : 0;
+        if (avgMw <= 0 && latestMw <= 0) continue;
+        subSources.push({
+          rawName,
+          fuelCategory: mapEcFuelLabel(rawName),
+          latestMw,
+          avgMw,
+          minMw,
+          maxMw,
+          series,
+        });
+      }
+
+      const installedMap = new Map<string, number>();
+      for (const entry of installedList) {
+        if (!entry) continue;
+        for (const tech of entry.byTechnology) {
+          if (tech.capacityMw > 0) {
+            installedMap.set(tech.name, (installedMap.get(tech.name) ?? 0) + tech.capacityMw);
+          }
+        }
+      }
+      const installedByTechnology: InstalledTechnologyEntry[] = Array.from(installedMap.entries())
+        .map(([rawName, capacityMw]) => ({
+          rawName,
+          fuelCategory: mapEcFuelLabel(rawName),
+          capacityMw: Math.round(capacityMw),
+        }))
+        .sort((a, b) => b.capacityMw - a.capacityMw);
+
+      const countryBreakdown: CountryMixEntry[] = Object.values(statnett.countries).map((c) => ({
+        country: c.country,
+        code: c.code,
+        generationMw: Math.round(c.generationMw),
+        consumptionMw: Math.round(c.consumptionMw),
+        mix: {
+          Hydro: Math.round(c.mix.Hydro),
+          Wind: Math.round(c.mix.Wind),
+          Nuclear: Math.round(c.mix.Nuclear),
+          Thermal: Math.round(c.mix.Thermal),
+          Other: Math.round(c.mix.Other),
+        },
+      }));
+
+      const zonePrices = zonePricesRes.status === "fulfilled" ? zonePricesRes.value : {};
+      const hourlyRaw = hourlyRes.status === "fulfilled" ? hourlyRes.value.series : [];
+      const hourlyPrices: HourlyPriceEntry[] = hourlyRaw.map((h) => ({
+        timestamp: h.timestamp,
+        priceEur: h.priceEur,
+      }));
+      const priceSource =
+        hourlyRes.status === "fulfilled" && typeof hourlyRes.value.source === "string"
+          ? hourlyRes.value.source
+          : "Nordic Spot Market Feeds";
+
+      const incidents =
+        ummRes.status === "fulfilled" ? ummRes.value.payload.incidents : [];
+
+      details = {
+        subSources,
+        installedByTechnology,
+        countryBreakdown,
+        zonePrices,
+        hourlyPrices,
+        priceZone: primaryZone,
+        priceSource,
+        incidents,
+        measuredAt: statnett.measuredAt,
+      };
+    }
+
     return {
       data: points,
       source: "Statnett Driftsdata & Energy-Charts",
       sourceUrl: "https://driftsdata.statnett.no/",
       installedCapacityMw: totalInstalledMw > 0 ? totalInstalledMw : undefined,
+      details,
     };
   }
 
@@ -465,61 +610,80 @@ export async function GET(request: Request) {
     return NextResponse.json({ status: "invalid", dataStatus: "unavailable", data: [] }, { status: 400 });
   }
 
+  const forceRefresh = url.searchParams.get("refresh") === "1";
+  const includeDetails = dataset === "generation" && url.searchParams.get("includeDetails") === "1";
+  const ttlMs = win.spanDays > 14 ? 900_000 : 300_000;
+  const cacheKey = `entsoe:${dataset}:${country}:${win.range}:${win.bucketResolution}:${win.startDate}:${win.endDate}${includeDetails ? ":detail-v2" : ""}`;
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), win.spanDays > 45 ? 18_000 : 12_000);
+  const timeout = setTimeout(() => controller.abort(), win.spanDays > 45 ? 24_000 : includeDetails ? 18_000 : 12_000);
 
   try {
-    const provider = new EntsoeProvider();
-    let data: NormalizedPoint[] | null = null;
-    let source = "Statnett Driftsdata & Energy-Charts";
-    let sourceUrl = "https://driftsdata.statnett.no/";
-    let installedCapacityMw: number | undefined;
+    const { payload } = await resolveWithDatabaseCache({
+      cacheKey,
+      route: "/api/energy/entsoe",
+      ttlMs,
+      forceRefresh,
+      fetcher: async () => {
+        const provider = new EntsoeProvider();
+        let data: NormalizedPoint[] | null = null;
+        let source = "Statnett Driftsdata & Energy-Charts";
+        let sourceUrl = "https://driftsdata.statnett.no/";
+        let installedCapacityMw: number | undefined;
+        let details: GenerationDetailsPayload | undefined;
 
-    if (provider.enabled && !isRegional && win.spanDays <= 1.5 && win.range !== "Custom") {
-      const entsoeController = new AbortController();
-      const entsoeTimer = setTimeout(() => entsoeController.abort(), 2_500);
-      try {
-        data = await provider.fetchDataset(dataset, country, new Date(), entsoeController.signal);
-        source = "ENTSO-E Transparency Platform";
-        sourceUrl = "https://transparency.entsoe.eu/";
-      } catch {
-        data = null;
-      } finally {
-        clearTimeout(entsoeTimer);
-      }
-    }
+        if (provider.enabled && !isRegional && !includeDetails && win.spanDays <= 1.5 && win.range !== "Custom") {
+          const entsoeController = new AbortController();
+          const entsoeTimer = setTimeout(() => entsoeController.abort(), 2_500);
+          try {
+            data = await provider.fetchDataset(dataset, country, new Date(), entsoeController.signal);
+            source = "ENTSO-E Transparency Platform";
+            sourceUrl = "https://transparency.entsoe.eu/";
+          } catch {
+            data = null;
+          } finally {
+            clearTimeout(entsoeTimer);
+          }
+        }
 
-    if (!data || data.length === 0) {
-      const publicResult = await fetchPublicLiveDataset(
-        dataset,
-        isRegional ? "Nordic & Baltic" : country,
-        win,
-        controller.signal,
-      );
-      data = publicResult.data;
-      source = publicResult.source;
-      sourceUrl = publicResult.sourceUrl;
-      installedCapacityMw = publicResult.installedCapacityMw;
-    }
+        if (!data || data.length === 0) {
+          const publicResult = await fetchPublicLiveDataset(
+            dataset,
+            isRegional ? "Nordic & Baltic" : country,
+            win,
+            controller.signal,
+            includeDetails,
+          );
+          data = publicResult.data;
+          source = publicResult.source;
+          sourceUrl = publicResult.sourceUrl;
+          installedCapacityMw = publicResult.installedCapacityMw;
+          details = publicResult.details;
+        }
 
-    void dataPointRepository.insertMany(data).catch(() => undefined);
+        const stampedData = withPointValidity(data, ttlMs);
+        void dataPointRepository.insertMany(stampedData).catch(() => undefined);
 
-    return NextResponse.json(
-      {
-        status: "ok",
-        dataStatus: "live",
-        source,
-        sourceUrl,
-        granularity: win.bucketResolution,
-        range: win.range,
-        startDate: win.startDate,
-        endDate: win.endDate,
-        installedCapacityMw,
-        storage: dataPointRepositoryBackend,
-        data,
+        return {
+          status: "ok",
+          dataStatus: "live" as const,
+          source,
+          sourceUrl,
+          granularity: win.bucketResolution,
+          range: win.range,
+          startDate: win.startDate,
+          endDate: win.endDate,
+          installedCapacityMw,
+          details,
+          storage: dataPointRepositoryBackend,
+          data: stampedData,
+        };
       },
-      { headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" } },
-    );
+    });
+
+    return NextResponse.json(payload, {
+      headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" },
+    });
   } catch {
     return NextResponse.json(
       {

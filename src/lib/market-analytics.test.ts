@@ -35,8 +35,8 @@ describe("market-analytics", () => {
     expect(metrics.offPeakAvgEur).toBe(12);
     expect(metrics.peakAvgEur).toBe(88.5);
     expect(metrics.cheapestWindow3h).toEqual({
-      startTime: "01:00",
-      endTime: "04:00",
+      startTime: "2026-12-10 01:00:00",
+      endTime: "04:00:00",
       avgEur: 10,
     });
     expect(metrics.blocks).toHaveLength(5);

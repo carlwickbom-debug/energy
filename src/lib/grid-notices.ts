@@ -1,6 +1,7 @@
 import type { SystemIncident } from "./incidents";
 import { sortIncidentsByPriority } from "./incidents-analytics";
 import type { StatnettFrequencySnapshot, StatnettOverviewSnapshot } from "./providers/nordic-live";
+import { formatIsoDateTime } from "./timestamp-format";
 
 export type NoticeUrgency = "critical" | "urgent" | "advisory";
 
@@ -88,7 +89,10 @@ export function buildSystemTelemetryIncidents(input: {
     if (absDevMHz >= 50) {
       const isCritical = absDevMHz >= 100;
       const sign = devHz >= 0 ? "+" : "-";
-      const startedAt = input.frequency.measuredAt.slice(5, 16).replace("T", " ") + " UTC";
+      const startedAt = formatIsoDateTime(input.frequency.measuredAt, {
+        includeSeconds: true,
+        utcSuffix: true,
+      });
       telemetryIncidents.push({
         id: "statnett-frequency-excursion",
         severity: isCritical ? "S3" : "S2",
@@ -140,7 +144,7 @@ export function buildSystemTelemetryIncidents(input: {
         affectedAsset: "Nordic & Baltic Supply-Demand Balance",
         status: "Active · Live Telemetry",
         tso: "Statnett Driftsdata",
-        startedAt: measuredAt.slice(5, 16).replace("T", " ") + " UTC",
+        startedAt: formatIsoDateTime(measuredAt, { includeSeconds: true, utcSuffix: true }),
         expectedResolution: "Live balance",
         startIso: measuredAt,
         age: "Live",
@@ -206,7 +210,10 @@ export function buildGridSecurityDigest(input: {
         summary: `Measured synchronous system frequency deviated to ${input.frequency.currentHz.toFixed(3)} Hz (window ${input.frequency.minHz.toFixed(3)}–${input.frequency.maxHz.toFixed(3)} Hz), exceeding the ±50 mHz operational band.`,
         impactMw: 0,
         tso: "Statnett Frequency",
-        startedAt: input.frequency.measuredAt.slice(5, 16).replace("T", " ") + " UTC",
+        startedAt: formatIsoDateTime(input.frequency.measuredAt, {
+          includeSeconds: true,
+          utcSuffix: true,
+        }),
         expectedResolution: "Live monitoring",
         age: "Live",
         href: "/dashboards/incidents?highlight=statnett-frequency-excursion",
@@ -235,7 +242,10 @@ export function buildGridSecurityDigest(input: {
         summary: `Regional consumption (${formatMw(regionalSnapshot.consumptionMw)}) exceeds internal generation (${formatMw(regionalSnapshot.generationMw)}), requiring ${formatMw(netDeficitMw)} net cross-border imports.`,
         impactMw: netDeficitMw,
         tso: "Statnett Driftsdata",
-        startedAt: (input.overview?.measuredAt ?? updatedAt).slice(5, 16).replace("T", " ") + " UTC",
+        startedAt: formatIsoDateTime(input.overview?.measuredAt ?? updatedAt, {
+          includeSeconds: true,
+          utcSuffix: true,
+        }),
         expectedResolution: "Live balance",
         age: "Live",
         href: "/dashboards/incidents?highlight=regional-import-tightness",

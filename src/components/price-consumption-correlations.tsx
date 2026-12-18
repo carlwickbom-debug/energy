@@ -28,6 +28,7 @@ import {
   formatEurAxisTick,
   formatPowerAxisTick,
 } from "@/lib/chart-axis";
+import { formatIsoDateTime } from "@/lib/timestamp-format";
 import {
   ChevronLeft,
   ChevronRight,
@@ -279,13 +280,13 @@ export function PriceConsumptionCorrelations() {
 
     const boundaryX = histCount > 0 && histCount < points.length ? points[histCount - 1].x : null;
 
-    const tickStep = Math.max(1, Math.floor((n - 1) / 6));
+    const tickStep = Math.max(1, Math.floor((n - 1) / 4));
     const xTicks: Array<{ idx: number; label: string; pct: number }> = [];
     for (let i = 0; i < n; i += tickStep) {
       xTicks.push({
         idx: i,
         label: points[i].point.label,
-        pct: Math.min(97, Math.max(3, (points[i].x / CHART_WIDTH) * 100)),
+        pct: Math.min(93, Math.max(7, (points[i].x / CHART_WIDTH) * 100)),
       });
     }
     const lastAddedIdx = xTicks[xTicks.length - 1]?.idx ?? -1;
@@ -293,7 +294,7 @@ export function PriceConsumptionCorrelations() {
       xTicks.push({
         idx: n - 1,
         label: points[n - 1].point.label,
-        pct: Math.min(97, Math.max(3, (points[n - 1].x / CHART_WIDTH) * 100)),
+        pct: Math.min(93, Math.max(7, (points[n - 1].x / CHART_WIDTH) * 100)),
       });
     }
 
@@ -1051,7 +1052,7 @@ export function PriceConsumptionCorrelations() {
                           <button
                             key={pt.idx}
                             type="button"
-                            aria-label={`${pt.point.label}: ${formatEur(pt.point.priceEur)} at ${formatLoad(pt.point.consumptionMw, unit)}`}
+                            aria-label={`${formatIsoDateTime(pt.point.timestamp, { includeSeconds: true, utcSuffix: true })}: ${formatEur(pt.point.priceEur)} at ${formatLoad(pt.point.consumptionMw, unit)}`}
                             className={[
                               "corr-scatter-dot",
                               isPred ? "is-pred" : "is-hist",
@@ -1084,7 +1085,12 @@ export function PriceConsumptionCorrelations() {
             {activePoint && (
               <div className="weather-readout-bar" role="status" aria-live="polite">
                 <div className="weather-readout-head">
-                  <strong>{activePoint.label}</strong>
+                  <strong>
+                    {formatIsoDateTime(activePoint.timestamp, {
+                      includeSeconds: true,
+                      utcSuffix: true,
+                    })}
+                  </strong>
                   <span className={activePoint.phase === "predicted" ? "corr-phase-pill is-pred" : "corr-phase-pill is-hist"}>
                     {activePoint.phase === "predicted"
                       ? activePoint.priceMethod === "day-ahead"

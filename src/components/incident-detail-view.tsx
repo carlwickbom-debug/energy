@@ -6,6 +6,7 @@ import { ArrowLeft, ExternalLink, MapPin } from "lucide-react";
 import { IncidentLocationMap } from "@/components/incident-location-map";
 import type { SystemIncident } from "@/lib/incidents";
 import type { AreaTelemetryContext, IncidentGeoAnchor } from "@/lib/incidents-analytics";
+import { formatIsoDateTime } from "@/lib/timestamp-format";
 
 interface IncidentDetailPayload {
   status: string;
@@ -302,7 +303,10 @@ export function IncidentDetailView({ incidentId }: { incidentId: string }) {
                 <strong>
                   {incident.acerId ??
                     (incident.publicationIso
-                      ? incident.publicationIso.slice(0, 16).replace("T", " ") + " UTC"
+                      ? formatIsoDateTime(incident.publicationIso, {
+                          includeSeconds: true,
+                          utcSuffix: true,
+                        })
                       : incident.startedAt)}
                 </strong>
               </div>

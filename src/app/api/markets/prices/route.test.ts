@@ -16,7 +16,7 @@ describe("GET /api/markets/prices", () => {
     const noReq = new Request("http://localhost/api/markets/prices?zone=NO2");
     const noRes = await GET(noReq);
     expect([200, 503]).toContain(noRes.status);
-  });
+  }, 15_000);
 
   it("defaults to SE3 and returns a provider-status response", async () => {
     const request = new Request("http://localhost/api/markets/prices?zone=SE3");

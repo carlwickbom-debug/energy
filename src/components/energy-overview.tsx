@@ -503,24 +503,26 @@ export function EnergyOverview() {
   };
 
   const kpis = systemData?.kpis;
-  const mixList = systemData?.mix ?? [];
+  const mixList = useMemo(() => systemData?.mix ?? [], [systemData?.mix]);
   const curve = systemData?.curve;
+  const curveMinMw = curve?.minMw;
+  const curveMaxMw = curve?.maxMw;
   const liveSpotEur = systemData?.se3SpotEur ?? null;
 
   const overviewYAxisTicks = useMemo(() => {
     if (
-      typeof curve?.minMw === "number" &&
-      typeof curve?.maxMw === "number" &&
-      Number.isFinite(curve.minMw) &&
-      Number.isFinite(curve.maxMw)
+      typeof curveMinMw === "number" &&
+      typeof curveMaxMw === "number" &&
+      Number.isFinite(curveMinMw) &&
+      Number.isFinite(curveMaxMw)
     ) {
-      const spanMw = Math.max(1, curve.maxMw - curve.minMw);
-      return buildYAxisTicks(curve.minMw, curve.maxMw, 4, (val) =>
+      const spanMw = Math.max(1, curveMaxMw - curveMinMw);
+      return buildYAxisTicks(curveMinMw, curveMaxMw, 4, (val) =>
         formatPowerAxisTick(val, unit, spanMw),
       );
     }
     return ["—", "—", "—", "—"];
-  }, [curve?.maxMw, curve?.minMw, unit]);
+  }, [curveMaxMw, curveMinMw, unit]);
 
   const selectedMixItem = useMemo(() => {
     if (mixList.length === 0) return null;

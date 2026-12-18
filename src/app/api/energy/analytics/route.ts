@@ -24,6 +24,7 @@ import {
   pickAxisTicks,
   resolveTimeWindow,
 } from "@/lib/time-granularity";
+import { resolveWithDatabaseCache } from "@/lib/storage/dashboard-cache";
 import type { SystemIncident } from "@/lib/incidents";
 
 export const dynamic = "force-dynamic";
@@ -73,12 +74,32 @@ export async function GET(request: Request) {
       ? { startUnix: win.startUnix, endUnix: win.endUnix }
       : undefined;
 
+  const forceRefresh = url.searchParams.get("refresh") === "1";
+  const ttlMs = win.spanDays > 14 ? 600_000 : 300_000;
+  const cacheKey = `analytics:${domain}:${country}:${win.range}:${win.bucketResolution}:${win.startDate}:${win.endDate}`;
+
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), win.spanDays > 45 ? 24_000 : 12_000);
+  const timeout = setTimeout(() => controller.abort(), win.spanDays > 45 ? 32_000 : 14_000);
 
   try {
-    const ecCode = EC_COUNTRY_CODE[country] ?? "se";
-    const ecPowerCode = EC_POWER_CODE[country] ?? "se";
+    const { payload } = await resolveWithDatabaseCache({
+      cacheKey,
+      route: "/api/energy/analytics",
+      ttlMs,
+      forceRefresh,
+      computeValidRange: (data, fetchedAtMs, defaultTtlMs) => {
+        const firstTick = Array.isArray((data as { ticks?: unknown }).ticks)
+          ? String((data as { ticks: string[] }).ticks[0] ?? "")
+          : "";
+        const hasTimeTicks = /^\d{4}-\d{2}/.test(firstTick);
+        return {
+          validFromMs: fetchedAtMs,
+          validUntilMs: fetchedAtMs + (hasTimeTicks ? defaultTtlMs : 15_000),
+        };
+      },
+      fetcher: async () => {
+        const ecCode = EC_COUNTRY_CODE[country] ?? "se";
+        const ecPowerCode = EC_POWER_CODE[country] ?? "se";
 
     if (domain === "TRANSMISSION") {
       const [statnett, freq, flowsPrimary, incidents, dk] = await Promise.all([
@@ -173,43 +194,40 @@ export async function GET(request: Request) {
       const flowVals = bucketed.map((b) => b.value);
       const flowYBounds = computeCurveBounds(flowVals, { floorZero: true });
 
-      return NextResponse.json(
-        {
-          status: "ok",
-          dataStatus: "live",
-          source: "Statnett, Energy-Charts & Nord Pool UMM",
-          sourceUrl: "https://driftsdata.statnett.no/",
-          kpis: [
-            [usePeriodStats ? "Period avg flow" : "Cross-border flow", `${fmtInt(sumFlowMw)} MW`],
-            ["Mean corridor load", `${avgUtilPct}%`],
-            ["UMM grid notices", `${transNotices.length} active`],
-            ["System frequency", freq ? `${freq.currentHz.toFixed(3)} Hz` : "50.000 Hz"],
-          ],
-          trendLabel: `Measured cross-border physical flow (${win.bucketResolution})`,
-          breakdownTitle: "Border exchanges",
-          unitLabel: "MW",
-          yAxisLabel: "Flow",
-          minValue: flowYBounds.min,
-          maxValue: flowYBounds.max,
-          primaryPath: buildSvgCurvePath(flowVals, {
-            width: 800,
-            height: 188,
-            padY: 40,
-            min: flowYBounds.min,
-            max: flowYBounds.max,
-          }),
-          ticks: pickAxisTicks(bucketed.map((b) => b.label), 5),
-          breakdown,
-        },
-        { headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" } },
-      );
+      return {
+        status: "ok",
+        dataStatus: "live" as const,
+        source: "Statnett, Energy-Charts & Nord Pool UMM",
+        sourceUrl: "https://driftsdata.statnett.no/",
+        kpis: [
+          [usePeriodStats ? "Period avg flow" : "Cross-border flow", `${fmtInt(sumFlowMw)} MW`],
+          ["Mean corridor load", `${avgUtilPct}%`],
+          ["UMM grid notices", `${transNotices.length} active`],
+          ["System frequency", freq ? `${freq.currentHz.toFixed(3)} Hz` : "50.000 Hz"],
+        ],
+        trendLabel: `Measured cross-border physical flow (${win.bucketResolution})`,
+        breakdownTitle: "Border exchanges",
+        unitLabel: "MW",
+        yAxisLabel: "Flow",
+        minValue: flowYBounds.min,
+        maxValue: flowYBounds.max,
+        primaryPath: buildSvgCurvePath(flowVals, {
+          width: 800,
+          height: 188,
+          padY: 40,
+          min: flowYBounds.min,
+          max: flowYBounds.max,
+        }),
+        ticks: pickAxisTicks(bucketed.map((b) => b.label), 5),
+        breakdown,
+      };
     }
 
     if (domain === "INFRASTRUCTURE") {
       const targetCodes: Array<"se" | "no" | "dk" | "fi" | "ee" | "lv" | "lt"> =
         country === "Nordic & Baltic" ? ["se", "no", "dk", "fi"] : [ecCode];
 
-      const [installedList, statnett, incidents, powerRes, dkProdex, dkSettle] = await Promise.all([
+      const [installedList, statnett, incidents, powerPrimary, dkProdex, dkSettle] = await Promise.all([
         Promise.all(targetCodes.map((code) => fetchEnergyChartsInstalled(code, fetch, controller.signal).catch(() => null))),
         fetchStatnettOverviewWithFallback(fetch, controller.signal),
         fetchNordPoolUmmIncidents(fetch, controller.signal).catch(() => [] as SystemIncident[]),
@@ -223,6 +241,13 @@ export async function GET(request: Request) {
           ? fetchEnerginetSettlementHistory(fetch, controller.signal, 7500).catch(() => [])
           : Promise.resolve([]),
       ]);
+
+      const powerRes =
+        powerPrimary && powerPrimary.timestamps.length > 0
+          ? powerPrimary
+          : country !== "Denmark" && ecWindow
+            ? await fetchEnergyChartsPower(ecPowerCode, fetch, controller.signal).catch(() => null)
+            : powerPrimary;
 
       const validInstalled = installedList.filter((item): item is NonNullable<typeof item> => item !== null && item.totalMw > 0);
       const totalInstalledMw = validInstalled.reduce((sum, item) => sum + item.totalMw, 0);
@@ -295,39 +320,36 @@ export async function GET(request: Request) {
           ? pickAxisTicks(bucketed.map((b) => b.label), 5)
           : breakdown.map((b) => b.label.slice(0, 10));
 
-      return NextResponse.json(
-        {
-          status: "ok",
-          dataStatus: "live",
-          source: "Energy-Charts Capacity Registry & Nord Pool UMM",
-          sourceUrl: "https://api.energy-charts.info/",
-          kpis: [
-            ["Installed capacity", `${(totalInstalledMw / 1000).toFixed(1)} GW`],
-            [usePeriodAvg ? "Period avg output" : "Live output", `${fmtInt(periodOutputMw)} MW`],
-            ["Fleet availability", `${availabilityPct.toFixed(1)}%`],
-            ["Unavailable (UMM)", `${fmtInt(unavailableMw)} MW`],
-          ],
-          trendLabel:
-            bucketed.length > 0
-              ? `Fleet generation utilization (${win.bucketResolution})`
-              : "Installed capacity across generation technologies",
-          breakdownTitle: "Capacity by technology",
-          unitLabel: "MW",
-          yAxisLabel: bucketed.length > 0 ? "Output" : "Capacity",
-          minValue: fleetYBounds.min,
-          maxValue: fleetYBounds.max,
-          primaryPath: buildSvgCurvePath(pathVals, {
-            width: 800,
-            height: 188,
-            padY: 40,
-            min: fleetYBounds.min,
-            max: fleetYBounds.max,
-          }),
-          ticks: tickLabels,
-          breakdown: breakdown.map(({ label, pct, detail }) => ({ label, pct, detail })),
-        },
-        { headers: { "Cache-Control": "public, max-age=300, must-revalidate", "X-Data-Status": "live" } },
-      );
+      return {
+        status: "ok",
+        dataStatus: "live" as const,
+        source: "Energy-Charts Capacity Registry & Nord Pool UMM",
+        sourceUrl: "https://api.energy-charts.info/",
+        kpis: [
+          ["Installed capacity", `${(totalInstalledMw / 1000).toFixed(1)} GW`],
+          [usePeriodAvg ? "Period avg output" : "Live output", `${fmtInt(periodOutputMw)} MW`],
+          ["Fleet availability", `${availabilityPct.toFixed(1)}%`],
+          ["Unavailable (UMM)", `${fmtInt(unavailableMw)} MW`],
+        ],
+        trendLabel:
+          bucketed.length > 0
+            ? `Fleet generation utilization (${win.bucketResolution})`
+            : "Installed capacity across generation technologies",
+        breakdownTitle: "Capacity by technology",
+        unitLabel: "MW",
+        yAxisLabel: bucketed.length > 0 ? "Output" : "Capacity",
+        minValue: fleetYBounds.min,
+        maxValue: fleetYBounds.max,
+        primaryPath: buildSvgCurvePath(pathVals, {
+          width: 800,
+          height: 188,
+          padY: 40,
+          min: fleetYBounds.min,
+          max: fleetYBounds.max,
+        }),
+        ticks: tickLabels,
+        breakdown: breakdown.map(({ label, pct, detail }) => ({ label, pct, detail })),
+      };
     }
 
     if (domain === "INCIDENTS") {
@@ -405,43 +427,40 @@ export async function GET(request: Request) {
       const incYBounds = computeCurveBounds(pathVals, { floorZero: true });
       const axisTicks = hasVariation ? pickAxisTicks(timelineLabels, 5) : filtered.slice(0, 5).map((i) => i.area);
 
-      return NextResponse.json(
-        {
-          status: "ok",
-          dataStatus: "live",
-          source: "Nord Pool REMIT UMM",
-          sourceUrl: "https://ummapi.nordpoolgroup.com/",
-          kpis: [
-            ["Active notices", `${filtered.length} UMM`],
-            ["Affected capacity", `${fmtInt(impactedMw)} MW`],
-            ["Highest severity", highestSev],
-            ["Published by", filtered[0]?.tso ?? "Nord Pool Operators"],
-          ],
-          trendLabel: `Active REMIT unavailable capacity (${win.bucketResolution})`,
-          breakdownTitle: "Active REMIT UMM notices",
-          unitLabel: "MW",
-          yAxisLabel: "Unavailable",
-          minValue: incYBounds.min,
-          maxValue: incYBounds.max,
-          primaryPath: buildSvgCurvePath(pathVals, {
-            width: 800,
-            height: 188,
-            padY: 40,
-            min: incYBounds.min,
-            max: incYBounds.max,
-          }),
-          ticks: axisTicks,
-          breakdown,
-        },
-        { headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" } },
-      );
+      return {
+        status: "ok",
+        dataStatus: "live" as const,
+        source: "Nord Pool REMIT UMM",
+        sourceUrl: "https://ummapi.nordpoolgroup.com/",
+        kpis: [
+          ["Active notices", `${filtered.length} UMM`],
+          ["Affected capacity", `${fmtInt(impactedMw)} MW`],
+          ["Highest severity", highestSev],
+          ["Published by", filtered[0]?.tso ?? "Nord Pool Operators"],
+        ],
+        trendLabel: `Active REMIT unavailable capacity (${win.bucketResolution})`,
+        breakdownTitle: "Active REMIT UMM notices",
+        unitLabel: "MW",
+        yAxisLabel: "Unavailable",
+        minValue: incYBounds.min,
+        maxValue: incYBounds.max,
+        primaryPath: buildSvgCurvePath(pathVals, {
+          width: 800,
+          height: 188,
+          padY: 40,
+          min: incYBounds.min,
+          max: incYBounds.max,
+        }),
+        ticks: axisTicks,
+        breakdown,
+      };
     }
 
     // SYSTEM RISK
     const riskInstalledCodes: Array<"se" | "no" | "dk" | "fi" | "ee" | "lv" | "lt"> =
       country === "Nordic & Baltic" ? ["se", "no", "dk", "fi"] : [ecCode];
 
-    const [statnett, freq, installedList, spread, nve, incidents, powerRes] = await Promise.all([
+    const [statnett, freq, installedList, spread, nve, incidents, riskPowerPrimary] = await Promise.all([
       fetchStatnettOverviewWithFallback(fetch, controller.signal),
       fetchStatnettFrequency(fetch, controller.signal).catch(() => null),
       Promise.all(riskInstalledCodes.map((code) => fetchEnergyChartsInstalled(code, fetch, controller.signal).catch(() => null))),
@@ -450,6 +469,12 @@ export async function GET(request: Request) {
       fetchNordPoolUmmIncidents(fetch, controller.signal).catch(() => [] as SystemIncident[]),
       fetchEnergyChartsPower(ecPowerCode, fetch, controller.signal, ecWindow).catch(() => null),
     ]);
+    const powerRes =
+      riskPowerPrimary && riskPowerPrimary.timestamps.length > 0
+        ? riskPowerPrimary
+        : ecWindow
+          ? await fetchEnergyChartsPower(ecPowerCode, fetch, controller.signal).catch(() => null)
+          : riskPowerPrimary;
 
     const snapshot = statnett.countries[country] ?? statnett.countries["Nordic & Baltic"];
     const unavailableMw = incidents
@@ -530,39 +555,42 @@ export async function GET(request: Request) {
         ? pickAxisTicks(bucketedMargin.map((b) => b.label), 5)
         : ["Reserve", "Forecast", "Hydro", "Freq"];
 
-    return NextResponse.json(
-      {
-        status: "ok",
-        dataStatus: "live",
-        source: "Statnett, Energinet, NVE & Nord Pool UMM",
-        sourceUrl: "https://driftsdata.statnett.no/",
-        kpis: [
-          ["Reserve margin", `${reserveMarginPct.toFixed(1)}%`],
-          ["Adequacy status", adequacyStatus],
-          ["Frequency", `${freqHz.toFixed(3)} Hz`],
-          ["Forecast spread", `${windSpreadPct.toFixed(1)}%`],
-        ],
-        trendLabel:
-          bucketedMargin.length > 0
-            ? `Reserve adequacy margin (${win.bucketResolution}, %)`
-            : "System adequacy & operational telemetry indicators",
-        breakdownTitle: "Live risk indicators",
-        unitLabel: "%",
-        yAxisLabel: "Margin",
-        minValue: riskYBounds.min,
-        maxValue: riskYBounds.max,
-        primaryPath: buildSvgCurvePath(riskVals, {
-          width: 800,
-          height: 188,
-          padY: 40,
-          min: riskYBounds.min,
-          max: riskYBounds.max,
-        }),
-        ticks: riskTicks,
-        breakdown: riskBreakdown,
+    return {
+      status: "ok",
+      dataStatus: "live" as const,
+      source: "Statnett, Energinet, NVE & Nord Pool UMM",
+      sourceUrl: "https://driftsdata.statnett.no/",
+      kpis: [
+        ["Reserve margin", `${reserveMarginPct.toFixed(1)}%`],
+        ["Adequacy status", adequacyStatus],
+        ["Frequency", `${freqHz.toFixed(3)} Hz`],
+        ["Forecast spread", `${windSpreadPct.toFixed(1)}%`],
+      ],
+      trendLabel:
+        bucketedMargin.length > 0
+          ? `Reserve adequacy margin (${win.bucketResolution}, %)`
+          : "System adequacy & operational telemetry indicators",
+      breakdownTitle: "Live risk indicators",
+      unitLabel: "%",
+      yAxisLabel: "Margin",
+      minValue: riskYBounds.min,
+      maxValue: riskYBounds.max,
+      primaryPath: buildSvgCurvePath(riskVals, {
+        width: 800,
+        height: 188,
+        padY: 40,
+        min: riskYBounds.min,
+        max: riskYBounds.max,
+      }),
+      ticks: riskTicks,
+      breakdown: riskBreakdown,
+    };
       },
-      { headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" } },
-    );
+    });
+
+    return NextResponse.json(payload, {
+      headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" },
+    });
   } catch {
     return NextResponse.json(
       {

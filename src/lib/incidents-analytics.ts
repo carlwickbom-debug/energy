@@ -5,6 +5,7 @@ import {
   getBucketKey,
   type ResolvedTimeWindow,
 } from "./time-granularity";
+import { formatIsoDateTime } from "./timestamp-format";
 
 export interface ZoneGeoMeta {
   code: string;
@@ -432,7 +433,7 @@ export function buildIncidentTimeline(
     const iso = new Date(tMs).toISOString();
     const key = getBucketKey(iso, win.bucketResolution) ?? iso.slice(0, 10);
     const label = formatBucketLabel(key, win.bucketResolution, win.spanDays);
-    const fullLabel = iso.slice(0, 16).replace("T", " ") + " UTC";
+    const fullLabel = formatIsoDateTime(iso, { includeSeconds: true, utcSuffix: true });
 
     let productionMw = 0;
     let distributionMw = 0;

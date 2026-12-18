@@ -45,6 +45,7 @@ export const normalizedPoints = pgTable(
     source: text("source").notNull(),
     sourceUrl: text("source_url"),
     retrievedAt: timestamp("retrieved_at", { withTimezone: true }).notNull(),
+    validUntil: timestamp("valid_until", { withTimezone: true }),
     quality: text("quality").notNull(),
     biddingZoneKey: text("bidding_zone_key").notNull().default(""),
   },
@@ -59,6 +60,24 @@ export const normalizedPoints = pgTable(
     ),
     index("normalized_points_lookup_idx").on(table.category, table.country, table.timestamp),
     index("normalized_points_source_idx").on(table.source, table.retrievedAt),
+  ],
+);
+
+export const dashboardCache = pgTable(
+  "dashboard_cache",
+  {
+    id: serial("id").primaryKey(),
+    cacheKey: text("cache_key").notNull().unique(),
+    route: text("route").notNull(),
+    source: text("source").notNull(),
+    payloadJson: text("payload_json").notNull(),
+    fetchedAt: timestamp("fetched_at", { withTimezone: true }).notNull(),
+    validFrom: timestamp("valid_from", { withTimezone: true }).notNull(),
+    validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("dashboard_cache_key_idx").on(table.cacheKey),
+    index("dashboard_cache_valid_idx").on(table.cacheKey, table.validUntil),
   ],
 );
 

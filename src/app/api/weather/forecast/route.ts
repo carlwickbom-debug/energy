@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { OpenMeteoProvider } from "@/lib/providers/open-meteo";
+import { resolveWithDatabaseCache, withPointValidity } from "@/lib/storage/dashboard-cache";
 import { dataPointRepository, dataPointRepositoryBackend } from "@/lib/storage/repository";
 import { getStockholmIsoHour } from "@/lib/weather-analytics";
 
@@ -16,6 +17,8 @@ const locations = {
 
 export const dynamic = "force-dynamic";
 
+const WEATHER_TTL_MS = 900_000;
+
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const location = url.searchParams.get("location") || "Stockholm";
@@ -23,35 +26,51 @@ export async function GET(request: Request) {
   const rawPastDays = Number(url.searchParams.get("pastDays") || "0");
   const forecastDays = Number.isFinite(rawDays) ? Math.min(16, Math.max(1, Math.round(rawDays))) : 3;
   const pastDays = Number.isFinite(rawPastDays) ? Math.min(60, Math.max(0, Math.round(rawPastDays))) : 0;
+  const forceRefresh = url.searchParams.get("refresh") === "1";
 
   if (!(location in locations)) return NextResponse.json({ status: "invalid", data: [] }, { status: 400 });
   const selected = locations[location as keyof typeof locations];
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8_000);
+  const timeout = setTimeout(() => controller.abort(), 10_000);
+
   try {
-    const data = await new OpenMeteoProvider().getForecast(
-      location,
-      selected.latitude,
-      selected.longitude,
-      controller.signal,
-      selected.country,
-      { forecastDays, pastDays },
-    );
-    void dataPointRepository.insertMany(data).catch(() => undefined);
-    return NextResponse.json(
-      {
-        status: "ok",
-        dataStatus: "live",
-        source: "Open-Meteo",
-        attribution: "CC BY 4.0 — source attribution required",
-        referenceTime: getStockholmIsoHour(),
-        storage: dataPointRepositoryBackend,
-        data,
+    const { payload } = await resolveWithDatabaseCache({
+      cacheKey: `weather:${location}:${forecastDays}:${pastDays}`,
+      route: "/api/weather/forecast",
+      ttlMs: WEATHER_TTL_MS,
+      forceRefresh,
+      fetcher: async () => {
+        const raw = await new OpenMeteoProvider().getForecast(
+          location,
+          selected.latitude,
+          selected.longitude,
+          controller.signal,
+          selected.country,
+          { forecastDays, pastDays },
+        );
+        const data = withPointValidity(raw, WEATHER_TTL_MS);
+        void dataPointRepository.insertMany(data).catch(() => undefined);
+
+        return {
+          status: "ok",
+          dataStatus: "live" as const,
+          source: "Open-Meteo",
+          attribution: "CC BY 4.0 — source attribution required",
+          referenceTime: getStockholmIsoHour(),
+          storage: dataPointRepositoryBackend,
+          data,
+        };
       },
-      { headers: { "Cache-Control": "public, max-age=1800, must-revalidate", "X-Data-Status": "live" } },
-    );
+    });
+
+    return NextResponse.json(payload, {
+      headers: { "Cache-Control": "public, max-age=1800, must-revalidate", "X-Data-Status": "live" },
+    });
   } catch {
-    return NextResponse.json({ status: "unavailable", dataStatus: "unavailable", data: [] }, { status: 503, headers: { "Cache-Control": "no-store", "X-Data-Status": "unavailable" } });
+    return NextResponse.json(
+      { status: "unavailable", dataStatus: "unavailable", data: [] },
+      { status: 503, headers: { "Cache-Control": "no-store", "X-Data-Status": "unavailable" } },
+    );
   } finally {
     clearTimeout(timeout);
   }

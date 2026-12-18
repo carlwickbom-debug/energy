@@ -291,12 +291,11 @@ function toBucketKey(timestamp: string, resolution: "hourly" | "daily"): string 
   return `${y}-${m}-${day}T${hh}:00:00.000Z`;
 }
 
-function formatBucketDisplay(bucketKey: string, resolution: "hourly" | "daily", spanDays: number): string {
+function formatBucketDisplay(bucketKey: string, resolution: "hourly" | "daily", _spanDays: number): string {
   if (resolution === "daily") {
-    return bucketKey.slice(5, 10);
+    return bucketKey.slice(0, 10);
   }
-  const hhmm = bucketKey.slice(11, 16);
-  return spanDays > 2 ? `${bucketKey.slice(5, 10)} ${hhmm}` : hhmm;
+  return `${bucketKey.slice(0, 10)} ${bucketKey.slice(11, 16)}`;
 }
 
 export function alignPriceAndConsumptionSeries(

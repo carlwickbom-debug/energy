@@ -14,6 +14,7 @@ import {
   pickAxisTicks,
   resolveTimeWindow,
 } from "@/lib/time-granularity";
+import { resolveWithDatabaseCache } from "@/lib/storage/dashboard-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -51,10 +52,20 @@ export async function GET(request: Request) {
     endDate: url.searchParams.get("endDate"),
   });
 
+  const forceRefresh = url.searchParams.get("refresh") === "1";
+  const ttlMs = win.spanDays > 14 ? 600_000 : 300_000;
+  const cacheKey = `hydro:${country}:${win.range}:${win.bucketResolution}:${win.startDate}:${win.endDate}`;
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), win.spanDays > 45 ? 16_000 : 10_000);
 
   try {
+    const { payload } = await resolveWithDatabaseCache({
+      cacheKey,
+      route: "/api/energy/hydro",
+      ttlMs,
+      forceRefresh,
+      fetcher: async () => {
     const cap = CAPITAL_FOR_COUNTRY[country] ?? CAPITAL_FOR_COUNTRY.Norway;
     const city = cap.city;
     const weather = new OpenMeteoProvider(fetch);
@@ -194,41 +205,44 @@ export async function GET(request: Request) {
       trendTitle = "Reservoir fill trend";
     }
 
-    return NextResponse.json(
-      {
-        status: "ok",
-        dataStatus: "live",
-        source: "NVE Magasinstatistikk, Statnett Driftsdata & Energy-Charts",
-        sourceUrl: "https://biapi.nve.no/",
-        country,
-        city,
-        latestDate: nve.latestDate,
-        granularity: win.bucketResolution,
-        trendSubtitle,
-        trendTitle,
-        unitLabel,
-        minValue: Math.round(minValue),
-        maxValue: Math.round(maxValue),
-        kpis: {
-          reservoirFillPct,
-          storedGwh,
-          capacityGwh,
-          hydroOutputMw,
-          windOutputMw,
-          weeklyChangePct,
-          hydroSharePct:
-            snapshot && snapshot.generationMw > 0
-              ? Number((((snapshot.mix.Hydro ?? 0) / snapshot.generationMw) * 100).toFixed(1))
-              : 0,
-        },
-        precipitationMm: precipMm,
-        areas: nve.areas,
-        history: nve.history,
-        trendPath,
-        ticks,
+    return {
+      status: "ok",
+      dataStatus: "live" as const,
+      source: "NVE Magasinstatistikk, Statnett Driftsdata & Energy-Charts",
+      sourceUrl: "https://biapi.nve.no/",
+      country,
+      city,
+      latestDate: nve.latestDate,
+      granularity: win.bucketResolution,
+      trendSubtitle,
+      trendTitle,
+      unitLabel,
+      minValue: Math.round(minValue),
+      maxValue: Math.round(maxValue),
+      kpis: {
+        reservoirFillPct,
+        storedGwh,
+        capacityGwh,
+        hydroOutputMw,
+        windOutputMw,
+        weeklyChangePct,
+        hydroSharePct:
+          snapshot && snapshot.generationMw > 0
+            ? Number((((snapshot.mix.Hydro ?? 0) / snapshot.generationMw) * 100).toFixed(1))
+            : 0,
       },
-      { headers: { "Cache-Control": "public, max-age=300, must-revalidate", "X-Data-Status": "live" } },
-    );
+      precipitationMm: precipMm,
+      areas: nve.areas,
+      history: nve.history,
+      trendPath,
+      ticks,
+    };
+      },
+    });
+
+    return NextResponse.json(payload, {
+      headers: { "Cache-Control": "public, max-age=300, must-revalidate", "X-Data-Status": "live" },
+    });
   } catch {
     return NextResponse.json(
       {

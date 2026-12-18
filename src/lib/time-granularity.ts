@@ -167,25 +167,19 @@ export function getBucketKey(isoTimestamp: string, resolution: BucketResolution)
 export function formatBucketLabel(
   bucketKey: string,
   resolution: BucketResolution,
-  spanDays = 1,
+  _spanDays = 1,
 ): string {
   if (resolution === "monthly") {
-    const parsed = new Date(`${bucketKey}-01T00:00:00.000Z`);
-    if (Number.isNaN(parsed.getTime())) return bucketKey;
-    return parsed.toLocaleDateString("en-US", {
-      month: "short",
-      year: "2-digit",
-      timeZone: "UTC",
-    });
+    const match = /^(\d{4}-\d{2})/.exec(bucketKey.trim());
+    return match ? match[1] : bucketKey;
   }
   if (resolution === "daily") {
-    return bucketKey.slice(5, 10);
+    return bucketKey.slice(0, 10);
   }
   if (resolution === "hourly") {
-    const hourPart = `${bucketKey.slice(11, 13)}:00`;
-    return spanDays > 2 ? `${bucketKey.slice(5, 10)} ${hourPart}` : hourPart;
+    return `${bucketKey.slice(0, 10)} ${bucketKey.slice(11, 13)}:00`;
   }
-  return bucketKey.slice(11, 16);
+  return `${bucketKey.slice(0, 10)} ${bucketKey.slice(11, 16)}:00`;
 }
 
 export interface BucketedPoint {

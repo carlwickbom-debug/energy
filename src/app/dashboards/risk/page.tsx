@@ -1,2 +1,5 @@
-import { AnalyticalDashboard } from "@/components/analytical-dashboard";
-export default function Page() { return <AnalyticalDashboard title="System Analysis & Risk" eyebrow="SYSTEM RISK" />; }
+import { SystemRiskDashboard } from "@/components/system-risk-dashboard";
+
+export default function Page() {
+  return <SystemRiskDashboard />;
+}

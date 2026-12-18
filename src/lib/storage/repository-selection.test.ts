@@ -17,4 +17,9 @@ describe("repository selection contract", () => {
       }),
     ).toBe(true);
   });
+
+  it("uses in-memory repository during Vitest runtime even if SQL_* env vars exist", async () => {
+    const { dataPointRepositoryBackend } = await import("./repository");
+    expect(dataPointRepositoryBackend).toBe("memory");
+  });
 });

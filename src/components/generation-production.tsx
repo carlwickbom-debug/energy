@@ -10,6 +10,10 @@ import {
 } from "@/lib/chart-axis";
 import { calculateRenewableShare } from "@/lib/energy-kpis";
 import {
+  buildGenerationSourceDeepDive,
+  type GenerationDetailsPayload,
+} from "@/lib/generation-analytics";
+import {
   aggregateGroupedSeries,
   buildSvgCurvePath,
   diffIsoDays,
@@ -20,6 +24,7 @@ import {
   AnalyticalFilterBar,
   useAnalyticalFilters,
 } from "./analytical-filter-bar";
+import { GenerationSourceDetail } from "./generation-source-detail";
 
 const SOURCE_COLORS: Record<string, string> = {
   Hydro: "#4ba8d1",
@@ -114,6 +119,7 @@ export function GenerationProduction() {
   } = useAnalyticalFilters("Nordic & Baltic");
 
   const [livePoints, setLivePoints] = useState<EntsoePoint[] | null>(null);
+  const [liveDetails, setLiveDetails] = useState<GenerationDetailsPayload | null>(null);
   const [installedCapacityMw, setInstalledCapacityMw] = useState<number | null>(null);
   const [sourceLabel, setSourceLabel] = useState<string>("Statnett & Energy-Charts");
   const [feedState, setFeedState] = useState<"loading" | "live" | "unavailable">("loading");
@@ -143,6 +149,7 @@ export function GenerationProduction() {
       granularity,
       startDate,
       endDate,
+      includeDetails: "1",
     });
     fetch(`/api/energy/entsoe?${params.toString()}`, {
       cache: "no-store",
@@ -159,6 +166,7 @@ export function GenerationProduction() {
           body.data.length > 0
         ) {
           setLivePoints(body.data);
+          setLiveDetails(body.details ?? null);
           setInstalledCapacityMw(
             typeof body.installedCapacityMw === "number" && body.installedCapacityMw > 0
               ? body.installedCapacityMw
@@ -169,6 +177,7 @@ export function GenerationProduction() {
           setLiveReason(null);
         } else {
           setLivePoints(null);
+          setLiveDetails(null);
           setInstalledCapacityMw(null);
           setFeedState("unavailable");
           setLiveReason(typeof body?.reason === "string" ? body.reason : "Live generation feed unavailable");
@@ -177,6 +186,7 @@ export function GenerationProduction() {
       .catch(() => {
         if (active && !controller.signal.aborted) {
           setLivePoints(null);
+          setLiveDetails(null);
           setInstalledCapacityMw(null);
           setFeedState("unavailable");
           setLiveReason("Live generation feed unavailable");
@@ -282,6 +292,20 @@ export function GenerationProduction() {
     );
   }, [liveSummary, selectedWidget]);
 
+  const selectedFuelDetail = useMemo(() => {
+    if (!selectedFuelItem || !liveSummary) return null;
+    return buildGenerationSourceDeepDive({
+      fuelLabel: selectedFuelItem.label,
+      country,
+      color: selectedFuelItem.color,
+      spanDays,
+      series: liveSummary.series,
+      totalMixPct: selectedFuelItem.pct,
+      activeFuelMw: selectedFuelItem.mw,
+      details: liveDetails,
+    });
+  }, [country, liveDetails, liveSummary, selectedFuelItem, spanDays]);
+
   const chartSeries = useMemo(() => {
     if (!liveSummary) return [];
     const targetLabel = selectedFuelItem?.label ?? null;
@@ -384,7 +408,59 @@ export function GenerationProduction() {
         </button>
       </section>
 
-      {selectedWidget && (
+      {liveSummary && liveSummary.mix.length > 0 && (
+        <section className="gen-source-strip-wrap" aria-label="Energy source selector">
+          <span className="gen-strip-caption">Explore energy type:</span>
+          <div className="gen-source-strip" role="tablist" aria-label="Energy types">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!selectedFuelItem}
+              className={`gen-source-tab${!selectedFuelItem ? " is-active" : ""}`}
+              onClick={() => {
+                if (selectedWidget?.startsWith("fuel:")) {
+                  setSelectedWidget(null);
+                }
+              }}
+            >
+              All sources
+            </button>
+            {liveSummary.mix.map((item) => {
+              const active = selectedFuelItem?.label === item.label;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`gen-source-tab${active ? " is-active" : ""}`}
+                  onClick={() => toggleWidget(`fuel:${item.label}`)}
+                >
+                  <i style={{ background: item.color }} aria-hidden="true" />
+                  <span>{item.label}</span>
+                  <small>{item.pct}%</small>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {selectedFuelDetail ? (
+        <GenerationSourceDetail
+          key={`${country}:${selectedFuelDetail.fuelLabel}`}
+          detail={selectedFuelDetail}
+          unit={unit}
+          rangeLabel={`${range} · ${granularity}`}
+          onSelectCountry={(nextCountry) => {
+            if (COUNTRIES.includes(nextCountry as (typeof COUNTRIES)[number]) && nextCountry !== country) {
+              setFeedState("loading");
+              setCountry(nextCountry);
+            }
+          }}
+          onClose={() => setSelectedWidget(null)}
+        />
+      ) : selectedWidget ? (
         <section className="analytical-insight-drawer tabular-nums" role="region" aria-label="Generation widget details">
           <div className="analytical-drawer-head">
             <div>
@@ -394,7 +470,6 @@ export function GenerationProduction() {
                 {selectedWidget === "kpi-capacity" && "Installed Fleet Nameplate Capacity"}
                 {selectedWidget === "kpi-factor" && "Fleet Utilization & Headroom"}
                 {selectedWidget === "kpi-renewable" && "Renewable Generation Share"}
-                {selectedFuelItem && `${selectedFuelItem.label} Generation Contribution`}
                 {selectedWidget.startsWith("telemetry:") && "Period Output vs Baseline Comparison"}
               </h3>
             </div>
@@ -408,59 +483,37 @@ export function GenerationProduction() {
             </button>
           </div>
           <div className="analytical-drawer-grid">
-            {selectedFuelItem ? (
-              <>
-                <div>
-                  <span>Fuel share</span>
-                  <strong>{selectedFuelItem.pct}%</strong>
-                  <small>Share of active generation mix in {country}.</small>
-                </div>
-                <div>
-                  <span>Active output</span>
-                  <strong>{selectedFuelItem.mw.toLocaleString("en-US")} MW</strong>
-                  <small>Calculated across {liveSummary?.series.length ?? 0} {granularity} intervals.</small>
-                </div>
-                <div>
-                  <span>Period peak total</span>
-                  <strong>{liveSummary?.peakMw.toLocaleString("en-US") ?? "—"} MW</strong>
-                  <small>Minimum in window: {liveSummary?.minMw.toLocaleString("en-US") ?? "—"} MW.</small>
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <span>Active generation / peak</span>
-                  <strong>
-                    {liveSummary
-                      ? `${liveSummary.generation.toLocaleString("en-US")} MW (Peak ${liveSummary.peakMw.toLocaleString("en-US")} MW)`
-                      : "—"}
-                  </strong>
-                  <small>Window low: {liveSummary ? `${liveSummary.minMw.toLocaleString("en-US")} MW` : "—"}</small>
-                </div>
-                <div>
-                  <span>Renewable vs thermal headroom</span>
-                  <strong>
-                    {liveSummary ? `${liveSummary.renewableMw.toLocaleString("en-US")} MW clean (${liveSummary.renewablePct}%)` : "—"}
-                  </strong>
-                  <small>Hydro + Wind + Solar share across {country}.</small>
-                </div>
-                <div>
-                  <span>Spare dispatchable margin</span>
-                  <strong>
-                    {installedCapacityMw && liveSummary
-                      ? `${Math.max(0, installedCapacityMw - liveSummary.generation).toLocaleString("en-US")} MW available`
-                      : "—"}
-                  </strong>
-                  <small>
-                    <Link href="/dashboards/hydro" className="text-[#8ec8f5] hover:underline">Hydro reserves</Link> ·{" "}
-                    <Link href="/dashboards/weather" className="text-[#8ec8f5] hover:underline">Weather wind/solar forecast</Link>
-                  </small>
-                </div>
-              </>
-            )}
+            <div>
+              <span>Active generation / peak</span>
+              <strong>
+                {liveSummary
+                  ? `${liveSummary.generation.toLocaleString("en-US")} MW (Peak ${liveSummary.peakMw.toLocaleString("en-US")} MW)`
+                  : "—"}
+              </strong>
+              <small>Window low: {liveSummary ? `${liveSummary.minMw.toLocaleString("en-US")} MW` : "—"}</small>
+            </div>
+            <div>
+              <span>Renewable vs thermal headroom</span>
+              <strong>
+                {liveSummary ? `${liveSummary.renewableMw.toLocaleString("en-US")} MW clean (${liveSummary.renewablePct}%)` : "—"}
+              </strong>
+              <small>Hydro + Wind + Solar share across {country}.</small>
+            </div>
+            <div>
+              <span>Spare dispatchable margin</span>
+              <strong>
+                {installedCapacityMw && liveSummary
+                  ? `${Math.max(0, installedCapacityMw - liveSummary.generation).toLocaleString("en-US")} MW available`
+                  : "—"}
+              </strong>
+              <small>
+                <Link href="/dashboards/hydro" className="text-[#8ec8f5] hover:underline">Hydro reserves</Link> ·{" "}
+                <Link href="/dashboards/weather" className="text-[#8ec8f5] hover:underline">Weather wind/solar forecast</Link>
+              </small>
+            </div>
           </div>
         </section>
-      )}
+      ) : null}
 
       <section className="analytical-grid">
         <article className="analytical-panel wide">

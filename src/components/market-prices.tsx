@@ -20,6 +20,7 @@ import {
   validateMarketPricesEnvelope,
   type ValidatedPricePoint as PricePoint,
 } from "@/lib/providers/envelope-validation";
+import { formatIsoDate, formatIsoDateTime } from "@/lib/timestamp-format";
 import { isSupportedMapZone } from "@/lib/zone-prices";
 
 type PriceResolution = "15m" | "1h" | "1d";
@@ -165,14 +166,19 @@ export function MarketPrices() {
   const axisTicks = useMemo(() => {
     if (resolution === "1d") {
       return pickAxisTicks(
-        displayedPoints.map((p) => p.timestamp.slice(5, 10)),
-        7,
+        displayedPoints.map((p) => formatIsoDate(p.timestamp)),
+        5,
       );
     }
     if (displayedPoints.length >= 4) {
       return pickAxisTicks(
-        displayedPoints.map((p) => p.timestamp.slice(11, 16)),
-        5,
+        displayedPoints.map((p) =>
+          formatIsoDateTime(p.timestamp, {
+            includeSeconds: false,
+            preserveOffsetWallTime: true,
+          }),
+        ),
+        4,
       );
     }
     return ["00:00", "06:00", "12:00", "18:00", "24:00"];
@@ -535,8 +541,11 @@ export function MarketPrices() {
                       Occurred at{" "}
                       {metrics.troughPoint
                         ? resolution === "1d"
-                          ? metrics.troughPoint.timestamp.slice(0, 10)
-                          : metrics.troughPoint.timestamp.slice(11, 16)
+                          ? formatIsoDate(metrics.troughPoint.timestamp)
+                          : formatIsoDateTime(metrics.troughPoint.timestamp, {
+                              includeSeconds: true,
+                              preserveOffsetWallTime: true,
+                            })
                         : "—"}
                     </small>
                   </div>
@@ -547,8 +556,11 @@ export function MarketPrices() {
                       Occurred at{" "}
                       {metrics.peakPoint
                         ? resolution === "1d"
-                          ? metrics.peakPoint.timestamp.slice(0, 10)
-                          : metrics.peakPoint.timestamp.slice(11, 16)
+                          ? formatIsoDate(metrics.peakPoint.timestamp)
+                          : formatIsoDateTime(metrics.peakPoint.timestamp, {
+                              includeSeconds: true,
+                              preserveOffsetWallTime: true,
+                            })
                         : "—"}
                     </small>
                   </div>
@@ -715,7 +727,12 @@ export function MarketPrices() {
                       const height =
                         span > 0 ? 20 + ((point.value - metrics.minimum!) / span) * 70 : 45;
                       const labelTime =
-                        resolution === "1d" ? point.timestamp.slice(5, 10) : point.timestamp.slice(11, 16);
+                        resolution === "1d"
+                          ? formatIsoDate(point.timestamp)
+                          : formatIsoDateTime(point.timestamp, {
+                              includeSeconds: true,
+                              preserveOffsetWallTime: true,
+                            });
                       const isHigh = point.value >= 100;
                       const isLow = point.value < 30;
                       return (
@@ -757,8 +774,11 @@ export function MarketPrices() {
                 <span>
                   Selected interval:{" "}
                   {resolution === "1d"
-                    ? `${inspectedPoint.timestamp.slice(0, 10)} (daily avg)`
-                    : inspectedPoint.timestamp.slice(0, 16).replace("T", " ")}
+                    ? `${formatIsoDate(inspectedPoint.timestamp)} (daily avg)`
+                    : formatIsoDateTime(inspectedPoint.timestamp, {
+                        includeSeconds: true,
+                        preserveOffsetWallTime: true,
+                      })}
                   {metrics.average !== null &&
                     ` · ${inspectedPoint.value - metrics.average >= 0 ? "+" : ""}${(
                       inspectedPoint.value - metrics.average
@@ -1005,7 +1025,11 @@ export function MarketPrices() {
             <span>Day-ahead spot prices normalized to EUR/MWh; excludes VAT, grid tariffs and taxes.</span>
             {(points[0]?.retrievedAt || overviewUpdatedAt) && (
               <span>
-                Updated: {new Date(points[0]?.retrievedAt ?? overviewUpdatedAt!).toLocaleString()}
+                Updated:{" "}
+                {formatIsoDateTime(points[0]?.retrievedAt ?? overviewUpdatedAt, {
+                  includeSeconds: true,
+                  utcSuffix: true,
+                })}
               </span>
             )}
           </footer>

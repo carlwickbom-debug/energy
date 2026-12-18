@@ -21,6 +21,7 @@ import {
   UserCheck,
   Zap,
 } from "lucide-react";
+import { formatIsoDateTime } from "@/lib/timestamp-format";
 import { useAuth } from "./auth-provider";
 
 const links = [
@@ -152,8 +153,11 @@ export function AppNavigation() {
                     <strong className="text-[#edf3f7] uppercase">{dataHealth.dataStatus}</strong>
                   </div>
                   {dataHealth.lastUpdate && (
-                    <div className="truncate text-[10px] text-[#71879a]">
-                      {new Date(dataHealth.lastUpdate).toLocaleTimeString()}
+                    <div className="truncate text-[10px] text-[#71879a] tabular-nums">
+                      {formatIsoDateTime(dataHealth.lastUpdate, {
+                        includeSeconds: true,
+                        utcSuffix: true,
+                      })}
                     </div>
                   )}
                 </div>

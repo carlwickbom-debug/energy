@@ -234,10 +234,10 @@ export function IncidentsDashboard() {
     [endDate, granularity, range, startDate],
   );
 
-  const timeline = useMemo(
-    () => buildIncidentTimeline(visibleIncidents, resolvedWindow, areaContext.liveGenerationMw),
-    [areaContext.liveGenerationMw, resolvedWindow, visibleIncidents],
-  );
+  const timeline = useMemo(() => {
+    if (!payload) return [];
+    return buildIncidentTimeline(visibleIncidents, resolvedWindow, areaContext.liveGenerationMw);
+  }, [areaContext.liveGenerationMw, payload, resolvedWindow, visibleIncidents]);
 
   const maxSeriesMw = useMemo(() => {
     const candidates = timeline.map((pt) =>

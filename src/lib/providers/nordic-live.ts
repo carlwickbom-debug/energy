@@ -10,6 +10,7 @@ import {
   type ZoneOverviewSummary,
 } from "@/lib/market-analytics";
 import { aggregateNumericSeries, shiftIsoDate } from "@/lib/time-granularity";
+import { formatIsoDateTime } from "@/lib/timestamp-format";
 import { SUPPORTED_MAP_ZONES, type ZoneHourlyPricePoint } from "@/lib/zone-prices";
 import {
   alignPriceAndConsumptionSeries,
@@ -556,7 +557,7 @@ export interface EnergyChartsPowerResult {
 }
 
 const EC_MAX_CONCURRENT = 1;
-const EC_MIN_SPACING_MS = 720;
+const EC_MIN_SPACING_MS = 950;
 let ecInFlight = 0;
 let ecLastStartMs = 0;
 let ecCooldownUntilMs = 0;
@@ -822,15 +823,17 @@ function normalizeHourlyLabels(
   for (const row of rows) {
     if (!Number.isFinite(row.ms) || !Number.isFinite(row.value)) continue;
     const d = new Date(row.ms);
-    const key = dateHourFmt.format(d).replace(" ", "T");
+    const svDateHour = dateHourFmt.format(d);
+    const key = svDateHour.replace(" ", "T");
     const hourOnly = `${hourFmt.format(d).slice(0, 2)}:00`;
+    const fullLabel = `${svDateHour.slice(0, 10)} ${hourOnly}`;
     const existing = buckets.get(key);
     if (existing) {
       existing.sum += row.value;
       existing.count += 1;
     } else {
       buckets.set(key, {
-        label: hourOnly,
+        label: fullLabel,
         timestamp: d.toISOString(),
         sum: row.value,
         count: 1,
@@ -1073,8 +1076,11 @@ function matchCorridorId(text: string): string | undefined {
 }
 
 function formatShortTime(iso?: string): string {
-  if (!iso || Number.isNaN(Date.parse(iso))) return "Scheduled";
-  return new Date(iso).toISOString().slice(5, 16).replace("T", " ") + " UTC";
+  return formatIsoDateTime(iso, {
+    includeSeconds: true,
+    utcSuffix: true,
+    fallback: "Scheduled",
+  });
 }
 
 function formatRelativeAge(iso?: string): string {
@@ -1661,17 +1667,13 @@ export async function fetchZoneHourlyPriceSeries(
     const edPrices = await fetchEnerginetPrices(fetchImpl, signal);
     const val = edPrices[zone];
     if (typeof val === "number") {
-      const label = new Intl.DateTimeFormat("en-GB", {
-        timeZone: "Europe/Copenhagen",
-        hour: "2-digit",
-        hour12: false,
-      }).format(new Date());
+      const series = normalizeHourlyLabels([{ ms: nowMs, value: val }], "Europe/Copenhagen", nowMs);
       return {
         zone,
         source: "Energinet Energi Data Service",
         sourceUrl: "https://api.energidataservice.dk/",
         currentEur: val,
-        series: [{ timestamp: new Date().toISOString(), label: `${label}:00`, priceEur: val, isCurrent: true }],
+        series,
       };
     }
   }
@@ -2434,7 +2436,7 @@ export async function fetchCorrelationsDataset(
         }
       })(),
       fetchGbDemandOutturn(fromIso, todayIso, fetchImpl, signal).catch(() => [] as MarketSeriesPoint[]),
-      runWithConcurrency(sePriceTasks, 16, async (task) => {
+      runWithConcurrency(sePriceTasks, 6, async (task) => {
         try {
           const pts = await elpriset.getPrices(task.zone, task.date, signal);
           return {
@@ -2445,7 +2447,7 @@ export async function fetchCorrelationsDataset(
           return { zone: task.zone, points: [] as MarketSeriesPoint[] };
         }
       }),
-      runWithConcurrency(noPriceTasks, 16, async (task) => {
+      runWithConcurrency(noPriceTasks, 6, async (task) => {
         try {
           const rows = await fetchHvakosterNorwayDay(task.zone, fetchImpl, signal, task.iso);
           const points = rows

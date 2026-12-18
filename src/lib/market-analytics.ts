@@ -6,6 +6,7 @@ import {
   SUPPORTED_MAP_ZONES,
   type ZonePriceTierMeta,
 } from "./zone-prices";
+import { formatIsoDate, formatIsoDateTime, formatIsoTime } from "./timestamp-format";
 
 export type MarketRegionGroup =
   | "All"
@@ -241,22 +242,29 @@ export function computeMarketPeriodMetrics(
   const consumerCentsKwh = round2(current / 10);
 
   // Aggregate hourly means so 15-min and 1-h produce comparable hour counts & 3-hour windows
-  const byHour = new Map<string, { hour: number; label: string; values: number[] }>();
+  const byHour = new Map<string, { hour: number; label: string; firstTs: string; values: number[] }>();
   for (const pt of clean) {
     const hourKey = pt.timestamp.slice(0, 13);
     const hour = extractHourFromTimestamp(pt.timestamp);
-    const label = resolution === "1d" ? pt.timestamp.slice(5, 10) : pt.timestamp.slice(11, 16);
+    const label =
+      resolution === "1d"
+        ? formatIsoDate(pt.timestamp)
+        : formatIsoDateTime(pt.timestamp, {
+            includeSeconds: false,
+            preserveOffsetWallTime: true,
+          });
     const entry = byHour.get(hourKey);
     if (entry) {
       entry.values.push(pt.value);
     } else {
-      byHour.set(hourKey, { hour, label, values: [pt.value] });
+      byHour.set(hourKey, { hour, label, firstTs: pt.timestamp, values: [pt.value] });
     }
   }
 
   const hourlyBars = Array.from(byHour.values()).map((item) => ({
     hour: item.hour,
     label: item.label,
+    firstTs: item.firstTs,
     value: round2(item.values.reduce((s, v) => s + v, 0) / item.values.length),
   }));
 
@@ -291,9 +299,18 @@ export function computeMarketPeriodMetrics(
       }
     }
     const endHour = (hourlyBars[bestStartIdx + 2].hour + 1) % 24;
+    const startTsFormatted = formatIsoDateTime(hourlyBars[bestStartIdx].firstTs, {
+      includeSeconds: true,
+      preserveOffsetWallTime: true,
+    });
+    const endClock = formatIsoTime(`${String(endHour).padStart(2, "0")}:00:00`, {
+      includeSeconds: true,
+      preserveOffsetWallTime: true,
+      fallback: `${String(endHour).padStart(2, "0")}:00:00`,
+    });
     cheapestWindow3h = {
-      startTime: hourlyBars[bestStartIdx].label || `${String(hourlyBars[bestStartIdx].hour).padStart(2, "0")}:00`,
-      endTime: `${String(endHour).padStart(2, "0")}:00`,
+      startTime: startTsFormatted !== "—" ? startTsFormatted : `${String(hourlyBars[bestStartIdx].hour).padStart(2, "0")}:00:00`,
+      endTime: endClock === "—" ? `${String(endHour).padStart(2, "0")}:00:00` : endClock,
       avgEur: round2(bestAvg),
     };
   }

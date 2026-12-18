@@ -1,4 +1,5 @@
 import type { ValidatedWeatherPoint } from "@/lib/providers/envelope-validation";
+import { formatIsoDateTime } from "@/lib/timestamp-format";
 
 export type WeatherHorizon = "24H" | "72H" | "7D" | "30D";
 
@@ -452,11 +453,16 @@ export function buildWeatherTimeline(
 
       return {
         key: timestamp,
-        label:
-          horizon === "24H"
-            ? timestamp.slice(11, 16) || timestamp
-            : timestamp.slice(5, 16).replace("T", " "),
-        fullLabel: timestamp.replace("T", " "),
+        label: formatIsoDateTime(timestamp, {
+          includeSeconds: false,
+          preserveOffsetWallTime: true,
+          fallback: timestamp,
+        }),
+        fullLabel: formatIsoDateTime(timestamp, {
+          includeSeconds: true,
+          preserveOffsetWallTime: true,
+          fallback: timestamp,
+        }),
         timestamp,
         phase,
         temperature,
@@ -533,7 +539,7 @@ export function buildWeatherTimeline(
 
       return {
         key: dayKey,
-        label: dayKey.slice(5, 10),
+        label: dayKey,
         fullLabel: dayKey,
         timestamp: `${dayKey}T12:00`,
         phase,

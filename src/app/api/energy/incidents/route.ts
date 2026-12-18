@@ -12,13 +12,14 @@ import {
   type AreaTelemetryContext,
 } from "@/lib/incidents-analytics";
 import { isSupportedCountry } from "@/lib/providers/coverage";
-import {
-  fetchEnergyChartsInstalled,
-  fetchNordPoolUmmIncidents,
-  fetchStatnettFrequency,
-  fetchStatnettOverviewWithFallback,
-} from "@/lib/providers/nordic-live";
+import { fetchEnergyChartsInstalled } from "@/lib/providers/nordic-live";
 import { resolveTimeWindow } from "@/lib/time-granularity";
+import { resolveWithDatabaseCache } from "@/lib/storage/dashboard-cache";
+import {
+  getCachedUmmFeedSnapshot,
+  parseCacheTimestampMs,
+  UMM_SHARED_TTL_MS,
+} from "@/lib/storage/umm-feed-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -56,10 +57,29 @@ export async function GET(request: Request) {
     endDate: url.searchParams.get("endDate"),
   });
 
+  const forceRefresh = url.searchParams.get("refresh") === "1";
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12_000);
 
   try {
+    const feedResult = await getCachedUmmFeedSnapshot({
+      forceRefresh,
+      signal: controller.signal,
+    });
+    const sharedValidUntilMs = parseCacheTimestampMs(feedResult.payload.validUntil);
+    const cacheKey = `incidents:${country}:${win.range}:${win.bucketResolution}:${win.startDate}:${win.endDate}:${feedResult.payload.validUntil}`;
+
+    const { payload } = await resolveWithDatabaseCache({
+      cacheKey,
+      route: "/api/energy/incidents",
+      ttlMs: UMM_SHARED_TTL_MS,
+      forceRefresh,
+      computeValidRange: (_data, fetchedAtMs) => ({
+        validFromMs: fetchedAtMs,
+        validUntilMs: Math.max(fetchedAtMs + 1_000, sharedValidUntilMs),
+      }),
+      fetcher: async () => {
     const targetCodes = country === "Nordic & Baltic" ? ALL_EC_CODES : [EC_COUNTRY_CODE[country] ?? "se"];
 
     const installedPromise = Promise.all(
@@ -70,12 +90,10 @@ export async function GET(request: Request) {
       new Promise<Array<null>>((resolve) => setTimeout(() => resolve([]), 3_500)),
     ]);
 
-    const [ummIncidents, statnett, frequency, installedResults] = await Promise.all([
-      fetchNordPoolUmmIncidents(fetch, controller.signal),
-      fetchStatnettOverviewWithFallback(fetch, controller.signal).catch(() => null),
-      fetchStatnettFrequency(fetch, controller.signal).catch(() => null),
-      boundedInstalled,
-    ]);
+    const installedResults = await boundedInstalled;
+    const ummIncidents = feedResult.payload.incidents;
+    const statnett = feedResult.payload.overview;
+    const frequency = feedResult.payload.frequency;
 
     const snapshot = statnett
       ? statnett.countries[country] ?? statnett.countries["Nordic & Baltic"]
@@ -124,28 +142,31 @@ export async function GET(request: Request) {
       areaImpact: describeIncidentAreaImpact(incident, areaContext, nowMs),
     }));
 
-    return NextResponse.json(
-      {
-        status: "ok",
-        dataStatus: "live",
-        source: "Nord Pool REMIT UMM, Statnett & Energy-Charts",
-        sourceUrl: "https://ummapi.nordpoolgroup.com/",
-        measuredAt: statnett?.measuredAt ?? new Date(nowMs).toISOString(),
-        country,
-        window: {
-          range: win.range,
-          granularity: win.bucketResolution,
-          startDate: win.startDate,
-          endDate: win.endDate,
-          spanDays: win.spanDays,
-        },
-        areaContext,
-        summary,
-        timeline,
-        incidents: enrichedIncidents,
+    return {
+      status: "ok",
+      dataStatus: "live" as const,
+      source: "Nord Pool REMIT UMM, Statnett & Energy-Charts",
+      sourceUrl: "https://ummapi.nordpoolgroup.com/",
+      measuredAt: statnett?.measuredAt ?? new Date(nowMs).toISOString(),
+      country,
+      window: {
+        range: win.range,
+        granularity: win.bucketResolution,
+        startDate: win.startDate,
+        endDate: win.endDate,
+        spanDays: win.spanDays,
       },
-      { headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" } },
-    );
+      areaContext,
+      summary,
+      timeline,
+      incidents: enrichedIncidents,
+    };
+      },
+    });
+
+    return NextResponse.json(payload, {
+      headers: { "Cache-Control": "public, max-age=120, must-revalidate", "X-Data-Status": "live" },
+    });
   } catch (error) {
     return NextResponse.json(
       {

@@ -18,6 +18,7 @@ import {
   type WeatherHorizon,
   type WeatherMetricKey,
 } from "@/lib/weather-analytics";
+import { formatIsoDateTime } from "@/lib/timestamp-format";
 
 type PhaseFilter = "all" | "historical" | "forecast";
 
@@ -52,7 +53,7 @@ export function WeatherForecast() {
   const [phaseFilter, setPhaseFilter] = useState<PhaseFilter>("all");
   const [activePointIndex, setActivePointIndex] = useState<number | null>(null);
   const [points, setPoints] = useState<WeatherPoint[]>([]);
-  const [referenceTime, setReferenceTime] = useState<string>(() => getStockholmIsoHour());
+  const [referenceTime, setReferenceTime] = useState<string>("");
   const [status, setStatus] = useState<"loading" | "live" | "unavailable">("loading");
   const location = localLocation ?? auth?.preferences?.preferredLocation ?? "Stockholm";
 
@@ -101,7 +102,7 @@ export function WeatherForecast() {
   }, [location, horizon]);
 
   const timeline = useMemo(
-    () => buildWeatherTimeline(points, horizon, referenceTime),
+    () => buildWeatherTimeline(points, horizon, referenceTime || "2026-01-01T00:00"),
     [points, horizon, referenceTime],
   );
 
@@ -855,7 +856,15 @@ export function WeatherForecast() {
             </span>
             <span>CC BY 4.0 attribution required</span>
             <span>Models: ERA5/ECMWF/DWD blended via Open-Meteo</span>
-            {points[0] && <span>Updated: {new Date(points[0].retrievedAt).toLocaleString()}</span>}
+            {points[0] && (
+              <span>
+                Updated:{" "}
+                {formatIsoDateTime(points[0].retrievedAt, {
+                  includeSeconds: true,
+                  utcSuffix: true,
+                })}
+              </span>
+            )}
           </footer>
         </>
       )}

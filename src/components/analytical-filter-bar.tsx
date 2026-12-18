@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Calendar } from "lucide-react";
 
 import { diffIsoDays, getDefaultDateRange, shiftIsoDate, type ChartGranularity } from "@/lib/time-granularity";
+import { formatIsoDate, formatIsoDateTime } from "@/lib/timestamp-format";
 
 export type { ChartGranularity };
 
@@ -113,9 +114,7 @@ export function getChartViewModel(
     const ticks: string[] = [];
     for (let offset = 5; offset >= 0; offset -= 1) {
       const d = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() - offset, 1));
-      ticks.push(
-        d.toLocaleDateString("en-US", { month: "short", year: "2-digit", timeZone: "UTC" }),
-      );
+      ticks.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
     }
     return {
       primaryPath:
@@ -133,13 +132,13 @@ export function getChartViewModel(
     const ticks: string[] = [];
     if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
       const spanDays = Math.round((endMs - startMs) / 86_400_000);
-      const steps = spanDays === 0 ? 4 : Math.min(6, Math.max(2, spanDays));
+      const steps = spanDays === 0 ? 4 : Math.min(5, Math.max(2, spanDays));
       for (let i = 0; i <= steps; i += 1) {
         const d = new Date(startMs + ((endMs - startMs) * i) / steps);
-        ticks.push(spanDays <= 1 ? d.toISOString().slice(5, 16).replace("T", " ") : d.toISOString().slice(5, 10));
+        ticks.push(spanDays <= 1 ? formatIsoDateTime(d, { includeSeconds: false }) : formatIsoDate(d));
       }
     } else {
-      ticks.push(startDate.slice(5, 10), endDate.slice(5, 10));
+      ticks.push(formatIsoDate(startDate), formatIsoDate(endDate));
     }
     return {
       primaryPath:

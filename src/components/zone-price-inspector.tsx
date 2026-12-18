@@ -117,8 +117,8 @@ export function ZonePriceInspector({
   const axisTicks = useMemo(() => {
     const pts = hourlyState.series;
     if (pts.length === 0) return [];
-    if (pts.length <= 5) return pts.map((p) => p.label);
-    const idxs = [0, Math.floor((pts.length - 1) * 0.25), Math.floor((pts.length - 1) * 0.5), Math.floor((pts.length - 1) * 0.75), pts.length - 1];
+    if (pts.length <= 3) return pts.map((p) => p.label);
+    const idxs = [0, Math.floor((pts.length - 1) * 0.5), pts.length - 1];
     return Array.from(new Set(idxs)).map((i) => pts[i].label);
   }, [hourlyState.series]);
 

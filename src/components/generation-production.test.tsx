@@ -96,4 +96,90 @@ describe("GenerationProduction", () => {
     fireEvent.click(screen.getByRole("button", { name: /Hydro/i }));
     expect(screen.getByText("Hydro Generation Contribution")).toBeTruthy();
   });
+
+  it("displays granular sub-sources, sectors, prices, and trends when inspecting an energy type", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: "ok",
+          dataStatus: "live",
+          source: "Statnett Driftsdata & Energy-Charts",
+          installedCapacityMw: 45000,
+          data: [
+            { timestamp: "2026-12-18T10:00:00.000Z", subcategory: "Hydro", value: 18000, status: "live", source: "Statnett" },
+            { timestamp: "2026-12-18T11:00:00.000Z", subcategory: "Hydro", value: 20000, status: "live", source: "Statnett" },
+            { timestamp: "2026-12-18T10:00:00.000Z", subcategory: "Wind", value: 8000, status: "live", source: "Statnett" },
+            { timestamp: "2026-12-18T11:00:00.000Z", subcategory: "Wind", value: 9000, status: "live", source: "Statnett" },
+          ],
+          details: {
+            subSources: [
+              {
+                rawName: "Hydro water reservoir",
+                fuelCategory: "Hydro",
+                latestMw: 14000,
+                avgMw: 13000,
+                minMw: 12000,
+                maxMw: 14000,
+                series: [
+                  { timestamp: "2026-12-18T10:00:00.000Z", value: 12000 },
+                  { timestamp: "2026-12-18T11:00:00.000Z", value: 14000 },
+                ],
+              },
+              {
+                rawName: "Hydro Run-of-River",
+                fuelCategory: "Hydro",
+                latestMw: 6000,
+                avgMw: 6000,
+                minMw: 6000,
+                maxMw: 6000,
+                series: [
+                  { timestamp: "2026-12-18T10:00:00.000Z", value: 6000 },
+                  { timestamp: "2026-12-18T11:00:00.000Z", value: 6000 },
+                ],
+              },
+            ],
+            installedByTechnology: [
+              { rawName: "Hydro water reservoir", fuelCategory: "Hydro", capacityMw: 22000 },
+            ],
+            countryBreakdown: [
+              { country: "Norway", code: "NO", generationMw: 19000, consumptionMw: 15000, mix: { Hydro: 16000, Wind: 3000, Nuclear: 0, Thermal: 0, Other: 0 } },
+              { country: "Sweden", code: "SE", generationMw: 21000, consumptionMw: 17000, mix: { Hydro: 9000, Wind: 6000, Nuclear: 6000, Thermal: 0, Other: 0 } },
+            ],
+            zonePrices: { SE3: 75, NO1: 58 },
+            hourlyPrices: [
+              { timestamp: "2026-12-18T10:00:00.000Z", priceEur: 60 },
+              { timestamp: "2026-12-18T11:00:00.000Z", priceEur: 80 },
+            ],
+            priceZone: "SE3",
+            priceSource: "Elprisetjustnu",
+            incidents: [],
+            measuredAt: "2026-12-18T11:00:00.000Z",
+          },
+        }),
+        { status: 200 },
+      ),
+    );
+
+    render(<GenerationProduction />);
+    await waitFor(() => expect(screen.getByText("Live telemetry")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("tab", { name: /Hydro/i }));
+    expect(screen.getByText("Hydro Generation Contribution")).toBeTruthy();
+    expect(screen.getAllByText("Hydro water reservoir").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Hydro Run-of-River").length).toBeGreaterThan(0);
+    expect(screen.getByText("Kvilldal")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Sectors & Regions/i }));
+    expect(screen.getByText("Production & grid sectors")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Norway/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Price & Economics/i }));
+    expect(screen.getByText(/Live captured price vs published Nordic cost benchmarks/i)).toBeTruthy();
+    expect(screen.getByText("75.0 €")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Trends & Stats/i }));
+    expect(screen.getByRole("img", { name: /Hydro output trend chart/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Grid share/i }));
+    expect(screen.getByRole("img", { name: /Hydro share trend chart/i })).toBeTruthy();
+  });
 });

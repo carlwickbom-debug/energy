@@ -13,6 +13,7 @@ export interface NormalizedPoint {
   source: string;
   sourceUrl?: string;
   retrievedAt: string;
+  validUntil?: string;
   quality: "high" | "medium" | "low";
 }
 

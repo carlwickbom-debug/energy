@@ -76,11 +76,11 @@ describe("time-granularity utilities", () => {
     expect(getBucketKey("2026-12-09T14:37:00.000Z", "daily")).toBe("2026-12-09");
     expect(getBucketKey("2026-12-09T14:37:00.000Z", "monthly")).toBe("2026-12");
 
-    expect(formatBucketLabel("2026-12-09T14:30", "15m", 0.1)).toBe("14:30");
-    expect(formatBucketLabel("2026-12-09T14", "hourly", 1)).toBe("14:00");
-    expect(formatBucketLabel("2026-12-09T14", "hourly", 7)).toBe("12-09 14:00");
-    expect(formatBucketLabel("2026-12-09", "daily", 7)).toBe("12-09");
-    expect(formatBucketLabel("2026-12", "monthly", 180)).toBe("Dec 26");
+    expect(formatBucketLabel("2026-12-09T14:30", "15m", 0.1)).toBe("2026-12-09 14:30:00");
+    expect(formatBucketLabel("2026-12-09T14", "hourly", 1)).toBe("2026-12-09 14:00");
+    expect(formatBucketLabel("2026-12-09T14", "hourly", 7)).toBe("2026-12-09 14:00");
+    expect(formatBucketLabel("2026-12-09", "daily", 7)).toBe("2026-12-09");
+    expect(formatBucketLabel("2026-12", "monthly", 180)).toBe("2026-12");
   });
 
   it("aggregates numeric series cleanly across hourly, daily, and monthly buckets", () => {
@@ -94,7 +94,7 @@ describe("time-granularity utilities", () => {
     const hourly = aggregateNumericSeries(sample, "hourly", { spanDays: 22 });
     expect(hourly).toHaveLength(3);
     expect(hourly[0].value).toBe(150);
-    expect(hourly[0].label).toBe("11-10 10:00");
+    expect(hourly[0].label).toBe("2026-11-10 10:00");
 
     const daily = aggregateNumericSeries(sample, "daily", { spanDays: 22 });
     expect(daily).toHaveLength(3);
@@ -103,9 +103,9 @@ describe("time-granularity utilities", () => {
 
     const monthly = aggregateNumericSeries(sample, "monthly", { spanDays: 60 });
     expect(monthly).toHaveLength(2);
-    expect(monthly[0].label).toBe("Nov 26");
+    expect(monthly[0].label).toBe("2026-11");
     expect(monthly[0].value).toBe(200);
-    expect(monthly[1].label).toBe("Dec 26");
+    expect(monthly[1].label).toBe("2026-12");
     expect(monthly[1].value).toBe(400);
   });
 

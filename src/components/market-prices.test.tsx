@@ -172,8 +172,8 @@ describe("MarketPrices", () => {
     expect(insightDrawer.textContent).toContain("Standard deviation");
 
     // Clicking a chart bar shows interval readout
-    fireEvent.click(screen.getByRole("button", { name: /10:00 50.00 EUR\/MWh/i }));
-    expect(screen.getByText(/Selected interval: 2026-12-02 10:00/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /2026-12-02 10:00:00 50\.00 EUR\/MWh/i }));
+    expect(screen.getByText(/Selected interval: 2026-12-02 10:00:00/)).toBeTruthy();
 
     // Switching to Norwegian zone NO2 updates active zone
     fireEvent.change(screen.getByRole("combobox", { name: "Bidding zone" }), { target: { value: "NO2" } });

@@ -29,9 +29,13 @@ import {
   resolveTimeWindow,
 } from "@/lib/time-granularity";
 import type { SystemIncident } from "@/lib/incidents";
+import { formatIsoDateTime } from "@/lib/timestamp-format";
+import { resolveWithDatabaseCache, withPointValidity } from "@/lib/storage/dashboard-cache";
 import { dataPointRepository } from "@/lib/storage/repository";
 
 export const dynamic = "force-dynamic";
+
+const SYSTEM_RESPONSE_TTL_MS = 180_000;
 
 const EC_COUNTRY_CODE: Record<string, "se" | "no" | "fi" | "ee" | "lv" | "lt"> = {
   Sweden: "se",
@@ -87,7 +91,10 @@ function buildCorridorHistory(
   const h1Points =
     h1Raw.length >= 2
       ? h1Raw.map((pt, idx) => ({
-          label: idx === h1Raw.length - 1 ? "Now" : pt.timestamp.slice(11, 16),
+          label:
+            idx === h1Raw.length - 1
+              ? "Now"
+              : formatIsoDateTime(pt.timestamp, { includeSeconds: true }),
           flowMw: pt.value,
         }))
       : [
@@ -187,19 +194,27 @@ export async function GET(request: Request) {
     return NextResponse.json({ status: "invalid", dataStatus: "unavailable" }, { status: 400 });
   }
 
-  const win = resolveTimeWindow({
-    range,
-    granularity: range === "7D" || range === "30D" ? "daily" : "hourly",
-  });
-  const nowSec = Math.ceil(Date.now() / 1000);
-  const flowWin30d = { startUnix: nowSec - 30 * 86_400, endUnix: nowSec };
-  const powerWin = range === "7D" || range === "30D" ? { startUnix: win.startUnix, endUnix: win.endUnix } : undefined;
+  const forceRefresh = url.searchParams.get("refresh") === "1";
+  const cacheKey = `system:${country}:${range}`;
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), range === "30D" ? 22_000 : 20_000);
+  const timeout = setTimeout(() => controller.abort(), range === "30D" ? 25_000 : 22_000);
 
   try {
-    const ecCode = EC_COUNTRY_CODE[country];
+    const { payload } = await resolveWithDatabaseCache({
+      cacheKey,
+      route: "/api/energy/system",
+      ttlMs: SYSTEM_RESPONSE_TTL_MS,
+      forceRefresh,
+      fetcher: async () => {
+        const win = resolveTimeWindow({
+          range,
+          granularity: range === "7D" || range === "30D" ? "daily" : "hourly",
+        });
+        const nowSec = Math.ceil(Date.now() / 1000);
+        const flowWin30d = { startUnix: nowSec - 30 * 86_400, endUnix: nowSec };
+        const powerWin = range === "7D" || range === "30D" ? { startUnix: win.startUnix, endUnix: win.endUnix } : undefined;
+        const ecCode = EC_COUNTRY_CODE[country];
     const [
       statnett,
       freq,
@@ -375,7 +390,7 @@ export async function GET(request: Request) {
     if (genSeries.length === 0) {
       genSeries = [countrySnapshot.generationMw, countrySnapshot.generationMw];
       loadSeries = [countrySnapshot.consumptionMw, countrySnapshot.consumptionMw];
-      curveLabels = [statnett.measuredAt.slice(11, 16), "Now"];
+      curveLabels = [formatIsoDateTime(statnett.measuredAt, { includeSeconds: false }), "Now"];
     } else if (range === "1H" || range === "24H") {
       genSeries[genSeries.length - 1] = Math.round(countrySnapshot.generationMw);
       loadSeries[loadSeries.length - 1] = Math.round(countrySnapshot.consumptionMw);
@@ -597,67 +612,75 @@ export async function GET(request: Request) {
     });
 
     void dataPointRepository
-      .insertMany([
-        {
-          timestamp: statnett.measuredAt,
-          country,
-          category: "generation",
-          subcategory: "total",
-          value: Math.round(countrySnapshot.generationMw),
-          unit: "MW",
-          status: "live",
-          source: "Statnett Driftsdata",
-          sourceUrl: "https://driftsdata.statnett.no/",
-          retrievedAt: new Date().toISOString(),
-          quality: "high",
-        },
-        {
-          timestamp: statnett.measuredAt,
-          country,
-          category: "consumption",
-          subcategory: "total",
-          value: Math.round(countrySnapshot.consumptionMw),
-          unit: "MW",
-          status: "live",
-          source: "Statnett Driftsdata",
-          sourceUrl: "https://driftsdata.statnett.no/",
-          retrievedAt: new Date().toISOString(),
-          quality: "high",
-        },
-      ])
+      .insertMany(
+        withPointValidity(
+          [
+            {
+              timestamp: statnett.measuredAt,
+              country,
+              category: "generation",
+              subcategory: "total",
+              value: Math.round(countrySnapshot.generationMw),
+              unit: "MW" as const,
+              status: "live" as const,
+              source: "Statnett Driftsdata",
+              sourceUrl: "https://driftsdata.statnett.no/",
+              retrievedAt: new Date().toISOString(),
+              quality: "high" as const,
+            },
+            {
+              timestamp: statnett.measuredAt,
+              country,
+              category: "consumption",
+              subcategory: "total",
+              value: Math.round(countrySnapshot.consumptionMw),
+              unit: "MW" as const,
+              status: "live" as const,
+              source: "Statnett Driftsdata",
+              sourceUrl: "https://driftsdata.statnett.no/",
+              retrievedAt: new Date().toISOString(),
+              quality: "high" as const,
+            },
+          ],
+          SYSTEM_RESPONSE_TTL_MS,
+        ),
+      )
       .catch(() => undefined);
 
-    return NextResponse.json(
-      {
-        status: "ok",
-        dataStatus: "live",
-        source: "Statnett, Energinet, Energy-Charts, Nord Pool REMIT UMM",
-        measuredAt: statnett.measuredAt,
-        country,
-        range,
-        kpis: {
-          generationMw: Math.round(countrySnapshot.generationMw),
-          consumptionMw: Math.round(countrySnapshot.consumptionMw),
-          netBalanceMw: Math.round(countrySnapshot.generationMw - countrySnapshot.consumptionMw),
-          renewablePct,
-          genDeltaPct,
-          consDeltaPct,
-        },
-        mix,
-        curve: {
-          generationPath,
-          consumptionPath,
-          ticks: xTicks,
-          minMw: Math.round(minCurve),
-          maxMw: Math.round(maxCurve),
-        },
-        se3SpotEur: zonePrices.SE3 ?? null,
-        zonePrices,
-        corridors,
-        incidents,
+    return {
+      status: "ok",
+      dataStatus: "live",
+      source: "Statnett, Energinet, Energy-Charts, Nord Pool REMIT UMM",
+      measuredAt: statnett.measuredAt,
+      country,
+      range,
+      kpis: {
+        generationMw: Math.round(countrySnapshot.generationMw),
+        consumptionMw: Math.round(countrySnapshot.consumptionMw),
+        netBalanceMw: Math.round(countrySnapshot.generationMw - countrySnapshot.consumptionMw),
+        renewablePct,
+        genDeltaPct,
+        consDeltaPct,
       },
-      { headers: { "Cache-Control": "public, max-age=60, must-revalidate", "X-Data-Status": "live" } },
-    );
+      mix,
+      curve: {
+        generationPath,
+        consumptionPath,
+        ticks: xTicks,
+        minMw: Math.round(minCurve),
+        maxMw: Math.round(maxCurve),
+      },
+      se3SpotEur: zonePrices.SE3 ?? null,
+      zonePrices,
+      corridors,
+      incidents,
+    };
+      },
+    });
+
+    return NextResponse.json(payload, {
+      headers: { "Cache-Control": "public, max-age=60, must-revalidate", "X-Data-Status": "live" },
+    });
   } catch {
     return NextResponse.json(
       {

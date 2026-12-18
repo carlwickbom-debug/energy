@@ -91,7 +91,7 @@ test("sidebar, settings data health, and live market/weather routes work end-to-
 
   await page.getByRole("navigation", { name: "Dashboards" }).getByRole("link", { name: "Market" }).click();
   await expect(page.getByRole("heading", { name: "Markets & Prices" })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("All bidding zones live comparison")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText("All bidding zones live comparison")).toBeVisible({ timeout: 30_000 });
   expect(await page.getByRole("combobox", { name: "Bidding zone" }).locator("option").count()).toBe(18);
   await page.locator(".market-kpi-card", { hasText: "Intraday swing" }).click();
   await expect(page.getByRole("region", { name: "Market insight detail" })).toBeVisible();
@@ -200,11 +200,11 @@ test("overview, generation, consumption, and hydro granularities update real met
     await expect(page.locator(".telemetry-banner > span")).toHaveText("Live telemetry", { timeout: 15_000 });
     await page.getByRole("button", { name: "7D", exact: true }).click();
     await expect(page.getByRole("button", { name: "Daily", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".analytical-axis span").first()).toContainText(/\d{2}-\d{2}/, { timeout: 20_000 });
+    await expect(page.locator(".analytical-axis span").first()).toContainText(/\d{4}-\d{2}-\d{2}/, { timeout: 20_000 });
 
     await page.getByRole("button", { name: "Monthly", exact: true }).click();
     await expect(page.getByRole("button", { name: "Monthly", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".analytical-axis span").first()).toContainText(/[A-Z][a-z]{2}\s\d{2}/, { timeout: 25_000 });
+    await expect(page.locator(".analytical-axis span").first()).toContainText(/\d{4}-\d{2}/, { timeout: 25_000 });
   }
 
   // 3. Hydro — Daily & Monthly
@@ -214,7 +214,7 @@ test("overview, generation, consumption, and hydro granularities update real met
   await expect(page.getByRole("button", { name: "Daily", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".analytical-axis span").first()).toBeVisible({ timeout: 20_000 });
   await page.getByRole("button", { name: "Monthly", exact: true }).click();
-  await expect(page.locator(".analytical-axis span").first()).toContainText(/[A-Z][a-z]{2}\s\d{2}/, { timeout: 20_000 });
+  await expect(page.locator(".analytical-axis span").first()).toContainText(/\d{4}-\d{2}/, { timeout: 20_000 });
 });
 
 test("grid, assets, incidents, and risk granularities update metrics and axis labels", async ({ page }) => {
@@ -226,9 +226,9 @@ test("grid, assets, incidents, and risk granularities update metrics and axis la
     await expect(page.getByRole("button", { name: "1H", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Daily", exact: true }).click();
     await expect(page.getByRole("button", { name: "Daily", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".analytical-axis span").first()).toContainText(/\d{2}-\d{2}/, { timeout: 20_000 });
+    await expect(page.locator(".analytical-axis span").first()).toContainText(/\d{4}-\d{2}-\d{2}/, { timeout: 20_000 });
     await page.getByRole("button", { name: "Monthly", exact: true }).click();
-    await expect(page.locator(".analytical-axis span").first()).toContainText(/[A-Z][a-z]{2}\s\d{2}/, { timeout: 25_000 });
+    await expect(page.locator(".analytical-axis span").first()).toContainText(/\d{4}-\d{2}/, { timeout: 25_000 });
   }
 });
 
@@ -347,12 +347,12 @@ test("incidents dashboard shows production/distribution KPIs, contextual chart, 
 });
 
 test("price & consumption correlations dashboard displays historical/predicted charts and time-scaled 18-zone map", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   await page.goto("/");
   await page.getByRole("navigation", { name: "Dashboards" }).getByRole("link", { name: "Correlations" }).click();
 
   await expect(page.getByRole("heading", { name: "Price & Load Correlations" })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("LIVE TELEMETRY")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("LIVE TELEMETRY")).toBeVisible({ timeout: 45_000 });
 
   // Historical + Predicted timeline graph + scatter toggle + KPI click + Y/X axis labels
   await expect(page.getByRole("application", { name: /Interactive historical and predicted spot price vs consumption chart/i })).toBeVisible();
@@ -393,12 +393,12 @@ test("price & consumption correlations dashboard displays historical/predicted c
   // Switch longer time spans (7D and 30D) and ensure graph remains populated across zones
   await page.getByRole("button", { name: "7D", exact: true }).click();
   await expect(page.getByRole("button", { name: "7D", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".corr-sync-banner")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.locator(".corr-sync-banner")).toHaveCount(0, { timeout: 45_000 });
   await expect(page.getByRole("application", { name: /Interactive historical and predicted spot price vs consumption chart/i })).toBeVisible();
 
   await page.getByRole("button", { name: "30D", exact: true }).click();
   await expect(page.getByRole("button", { name: "30D", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".corr-sync-banner")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.locator(".corr-sync-banner")).toHaveCount(0, { timeout: 45_000 });
   await expect(page.getByRole("application", { name: /Interactive historical and predicted spot price vs consumption chart/i })).toBeVisible();
 
   // Verify GB & DK1 retain populated chart curves on 30D

@@ -12,6 +12,7 @@ import {
   type InterconnectorCorridor,
 } from "@/lib/interconnectors";
 import { buildYAxisTicks, formatPowerAxisTick } from "@/lib/chart-axis";
+import { pickAxisTicks } from "@/lib/time-granularity";
 
 const HORIZONS: FlowTimeHorizon[] = ["1H", "24H", "7D", "30D"];
 
@@ -256,8 +257,11 @@ export function InterconnectorInspector({
                 ))}
               </svg>
               <div className="inspector-axis">
-                {history.map((point) => (
-                  <span key={point.label}>{point.label}</span>
+                {pickAxisTicks(
+                  history.map((point) => point.label),
+                  3,
+                ).map((tick, idx) => (
+                  <span key={`${tick}-${idx}`}>{tick}</span>
                 ))}
               </div>
             </div>
